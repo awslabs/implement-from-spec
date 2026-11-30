@@ -1363,3 +1363,256 @@ users see: [user-guide/python.md](user-guide/python.md).
   UTF-8 is read; no value read reaches a shell (there is none) or a report without passing its grammar.
   Why: the lock files come from the repository under review, like every other input (threat model
   TM-80)
+
+## IaC security review: one catalogue, a Checkov gate, a Guard baseline and declaration audits (decided 2026-11-27)
+
+The Terraform, CloudFormation and CDK reviews share one security rule catalogue, and each review runs
+three mechanical checks beside its security reviewer: a hardened Checkov gate, the plugin's own Guard
+baseline for templates, and a dependency audit (the Terraform declarations, or a CDK app's Python or Java
+dependencies). Why: before 0.5.0 each stack kept its own security checks in its `review-dimensions.md`
+and each reviewer skill its own checklist, so one AWS hazard had up to five descriptions with different
+severities and different gaps; Checkov and cfn-guard ran "when present" and a missing scanner read like a
+clean one. What users see: [user-guide/terraform.md](user-guide/terraform.md),
+[user-guide/cloudformation.md](user-guide/cloudformation.md) and [user-guide/cdk.md](user-guide/cdk.md),
+each in "Security checks".
+
+### The catalogue is the single home of the rules
+
+- **One file for three syntaxes.**
+  `skills/iac-security-reviewer/references/security-dimensions.md` holds every IaC security rule, each
+  with what to look for in Terraform, CloudFormation and CDK. Why: the hazard is the AWS resource's, not
+  the syntax's (an open security group is the same exposure whichever tool writes it), and three copies
+  drift; a CDK app is also judged on the template it synthesises. Both IaC security reviewers read it
+  whichever skill dispatches them. Cost: a long file; the
+  reviewer reads the header, Contents and How to apply, then only the groups whose trigger the change
+  meets, as in the Python and Java catalogues
+- **One registry per fact.** The catalogue holds rules only. Checkov ids and the disposition of each live
+  in `core/scripts/iac_scan_map.json`; the former `TF-`, `CFN-` and `CDK-` ids live in
+  `references/id-migration.json`, each mapped to the rules that replaced it or marked as staying where it
+  was. Why: a reviewer never needs a scanner id, and an id written in two places is wrong in one of them
+  sooner or later; the maintainers' unit tests check the three files against each other
+- **A control type decides how far a rule reaches.** Each rule's Applies when starts with *hazard*,
+  *required control* or *optional hardening*. A policy choice (AWS WAF, a customer managed key, IAM
+  database authentication, an IMDS hop limit of 1, a bounded root provider constraint beside a committed
+  lock file) is a finding only when the specification, the repository's rules, a stated compliance regime
+  or a demonstrated exposure requires it, and otherwise a question at most. Why: findings that every
+  compliant project must waive teach users to ignore the review, and the earlier checks graded several of
+  them Major by default (the CHANGELOG lists each severity change). Cost: a project that needs such a
+  control and never wrote it down gets a question, not a Major
+- **The repository chooses, never waives.** The project's rules, specification and plan choose among safe
+  forms and settle conventions; a hazard stays a finding whatever a repository file says, and only the user
+  in the conversation defers a security Blocker or Major (contract section 9). A suppression is judged as
+  if it were absent, the hazard under its own rule and the suppression under IAC-SEC-92, because the
+  repository under review would otherwise write its own waivers (threat model TM-88)
+
+### Scanners are evidence, not verdicts
+
+- **The catalogue grades, the scanner points.** A Checkov failure, a Guard baseline entry and an audit
+  entry each become a finding under the catalogue rule they map to, at that rule's severity, after the
+  main conversation confirms them from the code. Checkov's own severity is not used: offline it is null in
+  every record (observed on 3.3.19; Checkov's severities come from its platform). The map gives each
+  check a disposition: `gate` (a new failure fails the gate), `conditional` (a rule whose Applies when
+  must be read, such as a customer managed key check: reported for triage, never failing the gate alone)
+  or `informational` (not a finding under the catalogue, such as a missing explicit S3 encryption
+  configuration, since S3 encrypts every bucket by default). A check the map does not hold is "severity
+  unclassified, triage required": the triage dispositions it, and it neither fails the gate nor keeps it
+  from passing. Why: an unmapped check is usually a new Checkov check the plugin has not classified yet,
+  so failing or holding the gate on it would let every Checkov release turn reviews red; the triage still
+  turns a real hazard into a finding under the nearest rule
+- **A disposition can depend on the framework.** One Checkov check can judge different things per
+  framework: `CKV_AWS_53` to `CKV_AWS_56` read the flags of an `aws_s3_bucket_public_access_block` in
+  Terraform (`gate`), but on a CloudFormation or synthesised CDK template they also fire on a bucket that
+  declares no `PublicAccessBlockConfiguration`, which is not a finding because new buckets block public
+  access by default. They are `conditional` there (`disposition_by_framework` in the map), and the Guard
+  baseline catches the explicit false flag instead
+- **Reviewers never see scanner output.** The scans run in the main conversation in parallel with the
+  reviewers, and the reviewers neither run nor read them. Why: a reviewer primed with a scanner's list
+  tends to stop at it, and a scanner pass is never proof of absence; the triage merges a reviewer's finding
+  and a scanner's entry for the same rule and resource into one
+- **No scanner text reaches the model unfiltered.** The reports carry ids, paths, line ranges, resource
+  addresses and counts, every repository value quoted and escaped; never code blocks, evaluated values or
+  raw output, because Checkov's records hold literal source lines and evaluated values, secrets included
+  (TM-87)
+
+### Coverage and findings are separate results
+
+- **A scan that saw nothing is not a pass.** Checkov exits 0 when nothing ran: an empty or unsupported
+  directory, a missing directory, parse errors only, every failure suppressed. The gate therefore decides
+  from the JSON, never the exit code, and records two results, as the dependency audit does: its coverage
+  (`checkov-coverage`: complete only with a report of the requested framework, no parse error, resources
+  scanned where the change has them, no record outside the scan tree and nothing excluded) and its
+  findings (`checkov`). A new finding fails the gate whatever the coverage; partial coverage without one
+  leaves it incomplete. Guard has no unknown state at all, so every baseline rule has an `_UNRESOLVED`
+  twin that fails where an intrinsic, an inherited value or a transform keeps the rule from judging, and
+  that failure is read as "coverage incomplete", never as a finding or a pass (TM-89, TM-92)
+- **A missing tool leaves verification incomplete; it never blocks.** No Checkov in the supported range,
+  no cfn-guard for a CDK app, or an audit that could not run records the gate as not run with its remedy.
+  Why: the maintainer's decision of 2026-11-27, the same semantics as a dependency audit that did not
+  run; a review that refused to run without an optional scanner would leave users with no review at all.
+  Cost: a team that never installs Checkov sees "verification incomplete" on every IaC review
+- **Required gates, registered before the reviewers start.** `checkov` (all three stacks) and
+  `guard-security-baseline` (CloudFormation, CDK) are in the dispatch manifests' `required_gates`, so the
+  review's preparation records them as pending and the review state reads them as not run until the
+  scripts record a result. Why: a scan that was skipped or died must read as missing, never as an absent
+  gate that nobody asked for
+- **Hand-off gates follow the files, not the stack.** A review whose risk hands Terraform, CloudFormation
+  or CDK files to an IaC security reviewer (a Python or Java review with a SAM template or a Terraform
+  module beside the code, or an IaC review whose change holds another stack's files) gets that stack's
+  gates as required gates too: `checkov` for any of the three, `guard-security-baseline` for templates and
+  CDK code (`handoff_gates` in `core/scripts/review-prepare.py`, keyed on the hand-off reviewer, so the
+  risk classifier stays the one place that decides which file is which stack). Why: without them such a
+  review held the reviewer's reading and no scanner result, and read complete (an external review's
+  finding, accepted 2026-11-27). The commands are the IaC reviews' own; a review that synthesises nothing
+  runs them all the same, and the script records `not run (no synthesised assembly: ...)` for CDK code
+  itself, so verification is incomplete with that reason rather than skipped by the skill's judgment
+- **One scan names every stack.** `iac-scan.py scan --stack terraform,cloudformation` (any comma list of
+  the three, in a fixed order; `guard` takes `cloudformation,cdk`) runs one invocation and records one
+  gate. Why: each call records its gate anew, so one call per stack would leave only the last stack's
+  result standing, and a red Terraform result could be replaced by a green CloudFormation one
+- **Off switches that can only switch off.** `IFS_IAC_SCAN_CHECKOV=off` and `IFS_IAC_SCAN_CFN_GUARD=off`
+  make the script's discovery find nothing. Why: the evaluations and tests must show the not-run path on a
+  machine where the tool is installed, and removing a binary from a shared machine is not a test step. An
+  evaluation case cannot set the session's environment (its `env` takes only `EVAL_*` names, and a
+  scaffold's environment never reaches the session), so the Checkov-off case asks for the switch on the
+  scan command in its prompt, and its graders fail a scan run without it. A
+  switch that could name another binary or skip a rule would be a waiver the repository could set (a
+  project's settings can set environment variables); one that only removes a tool can make verification
+  incomplete, never clean
+
+### Checkov, hardened
+
+- **Roots from the change, not from the caller.** Without `--root` the script maps each changed Terraform
+  directory to every root module that reaches it through local module sources, scans each root whole and
+  never a called child on its own, and a directory no root reaches is its own root; for CloudFormation the
+  roots are the templates the change adds or modifies. The reviews pass `--root` only when the user names
+  the roots. Why: a child module scanned on its own reports its resources under other addresses, so one
+  hazard counts twice or not at all, and a hand-picked set can leave a changed module out while the status
+  line still reads coverage complete (an external review's finding, accepted 2026-11-27)
+- **Acceptance is narrow by default.** A Checkov entry is accepted by its occurrence id (check, file and
+  resource); `<root id>:<check id>` accepts every entry of the check in one root (the root id is
+  `<stack>:<root>`, such as `terraform:envs/prod`, because a CloudFormation directory and a Terraform
+  root can share a path; the path alone applies only while no root of another stack in the scan has it)
+  and `*:<check id>` in every root, passed only when the user accepts every entry in those words; a bare check id applies only while
+  the check's new entries lie in one root; and a secrets check is accepted only by occurrence, since one
+  detector finds unrelated secrets. A Guard baseline acceptance is the occurrence id `IAC-SEC-nn@<hash>` or
+  `IAC-SEC-nn:<template>:<LogicalId>`; the short `IAC-SEC-nn:<LogicalId>` applies only while one template
+  has that logical ID (stacks of one CDK app often share construct IDs). Why: an acceptance given for
+  one resource must never reach another the user has not seen
+- **Only the files of the change, in a private copy.** Checkov reads `.checkov.yaml` from the scanned
+  directory, the working directory and `HOME`, and a configuration file can load external checks, that is
+  code (TM-83); a symlink can point it at a host file (TM-86); a local module source can lead it out of
+  the repository. The gate copies only the regular files of each root into a private, read-only tree,
+  leaves scanner configuration out (inventorying its skips as suppressions), copies local modules from
+  inside the repository and refuses a root whose module source leaves it, and drops any record outside
+  the tree
+- **Nothing inherited, nothing fetched.** Checkov asks PyPI for its newest release at import, even for
+  `--version`, unless told not to, and contacts its platform when it finds credentials (TM-84); its
+  environment variables change which checks run and where it connects (TM-85). The gate builds its
+  environment from nothing (private, empty `HOME`, cache and temporary directories, the update check off,
+  module downloads off), runs one root and one framework per invocation in its own process group with a
+  time limit, and takes the launcher from a location the repository cannot write
+- **A supported range, proved by a real-tool lane.** `>=3.3.19,<3.5`: the releases whose configuration
+  discovery, environment, network calls, exit codes and JSON were read in Checkov's source and run against
+  hostile fixtures. A new minor release is accepted only after the maintainers' real-tool tests, the
+  same hostile fixtures run against that release, pass on it. The dependency manifest carries the upper
+  bound as an exclusive maximum, so the doctor and setup report a newer release as `unsupported` rather
+  than as present. Cost: users on the newest Checkov see "not run" until the plugin catches up
+- **Secrets by the scanner too, with backstops.** Each root is also scanned with Checkov's `secrets`
+  framework, so a hard-coded credential it recognises fails the gate mechanically under IAC-SEC-60; the
+  detector's value never reaches a report, and an occurrence is keyed by check, file and line. Its
+  detectors match known formats: offline, 3.3.19 flagged neither made-up AWS keys in a Terraform provider
+  block nor a literal `MasterUserPassword` in a template. The Terraform declaration audit therefore checks
+  provider blocks itself (IAC-DEP-09, a literal `secret_key` or `token` of the `aws` or `awscc` provider,
+  under IAC-SEC-80), the Guard baseline checks the documented secret properties of templates
+  (`SECRET_PROPERTY_LITERAL`: a literal `MasterUserPassword`, `AuthToken` or directory or login
+  `Password`, where a secure dynamic reference or a `Ref` passes), and the security reviewer remains the
+  check for every other literal secret
+- **The review runs the gate; the implementing skills report it.** The gate binds to a review snapshot,
+  so the implementing skills never run Checkov in a wave: the review they invoke scans the snapshot (for
+  CDK, the assembly its synth gate attached), and the skill's report carries the review's status line.
+  Why: one method for the three stacks, one result per snapshot, and no second Checkov run whose result
+  could disagree with the review's
+- **No plan scan in this release.** `terraform show -json` can start provider binaries, and the plan JSON
+  holds sensitive values in plain text, so scanning the plan would add an executing step and a secret
+  store to every review
+
+### No third-party rule packs
+
+The plugin ships its own Guard baseline of six rules, each message carrying its catalogue id, and
+vendors no rule pack. Why: a pack maps to a compliance framework rather than to the catalogue, so its
+findings would carry a second severity and a second notion of what is not a finding; the AWS Guard Rules
+Registry's last tagged release was 1.0.2, of 2022-09-02 (GitHub release metadata, read 2026-11-27); and a
+vendored pack is a licence and update burden on every release. Broad IAM analysis, trust policies and
+secret heuristics stay with the reviewer, where context decides them. A project's own Guard rules and
+cdk-nag packs still run as the project configures them. Cost: six mechanical checks cover far less than a
+pack; the reviewer and Checkov cover the rest
+
+`core/scripts/iac-scan.py guard` runs the baseline, never a skill by hand: once per template on a private
+copy, with cfn-guard hardened like Checkov (a launcher outside the repository, an environment built from
+nothing, its own time limit), reading only the structured JSON, as untrusted data. Why: cfn-guard 3.2.1's
+text reporter aborts on some failing clauses and printed "Number of non-compliant resources 0" for a rule
+that failed, so its text is no evidence; and the script that attaches the reports records the gates
+itself, as the Checkov gate does, so no skill writes a gate result by hand. `--template` adds a template
+to those the change adds or modifies, never replaces them, so naming a processed template cannot drop a
+changed one from the run. A pre-existing entry on a resource the change modifies is listed for
+reassessment, as Checkov's unchanged failing check on a changed resource is, because a change can keep or
+widen a hazard it did not introduce.
+
+Where the rules cannot judge, they say unknown rather than guess. `Snapshot` retains only on the types
+CloudFormation can snapshot, so on another type it is a finding; on a DocumentDB cluster's
+`UpdateReplacePolicy`, which the CloudFormation attribute pages list differently, it is an unknown. A
+launch template whose `HttpEndpoint` is an intrinsic while `HttpTokens` is not `required`, a DB instance
+whose `DBClusterIdentifier` is conditional (judged as standalone, so a conditional cluster never skips the
+encryption and retention checks), and a secure reference built by a three-part `Fn::Join` whose middle
+part is not a `Ref` to a resource of the template are unknowns too. Why: each case was a silent pass or a
+false finding in the first version, found by an external review and confirmed against the CloudFormation
+pages and `cfn-guard test` cases.
+
+### Why Checkov and not Trivy, KICS or cfn-nag
+
+One third-party scanner, because each one needs its own map, hardening, version range and real-tool lane.
+
+- **Trivy** fetches remote Terraform modules with no way to stop it: "Downloads are enabled by default and
+  cannot be turned off from the CLI. Scanning an untrusted configuration can therefore cause network
+  requests to hosts chosen by its author"
+  (https://raw.githubusercontent.com/aquasecurity/trivy/main/docs/guide/coverage/iac/terraform.md, read
+  2026-11-27). The repository under review is untrusted, so a scanner that contacts hosts its author
+  names cannot run in a review. Trivy also downloads its checks bundle at run time, falling back to the
+  embedded one only when the download fails
+- **KICS** covers Terraform and CloudFormation as Checkov does, so it would add a second map and a second
+  hardening for little new coverage
+- **cfn-nag** reads CloudFormation only, and its last tagged release, v0.8.10, dates from 2022-06-07
+  (GitHub release metadata, read 2026-11-27)
+
+### Static declaration audits
+
+- **Terraform: declarations, not advisories.** `core/scripts/dependency_audit_terraform.py` reads provider
+  and module declarations and the lock files with a structural parser for the subset of HCL they use; it
+  evaluates nothing, and anything outside the subset makes the result partial (TM-90). `terraform init`
+  and `terraform providers` were rejected because they download providers and modules from hosts the
+  configuration names. Matching providers against advisory data is deferred: a registry address is not a
+  reliable Go module identity, so a match would be a guess. The status line says advisory coverage is not
+  available, never "no advisory"
+- **A root is what Terraform would run.** A directory with a provider configuration, a backend or a cloud
+  block, or a lock file is a root, and so is one that requires providers or declares resources while no
+  module call names it (Terraform's default local backend needs nothing more). IAC-DEP-01 is Major for the
+  first kind and Minor for an inferred root; when a module call that could name the directory was not
+  read, the result is partial (`root module not established`), never clean. The test files Terraform runs
+  (`.tftest.hcl`, `.tftest.json`) are read too, because `terraform test` installs the modules their `run`
+  blocks call
+- **The gate does not follow the finding's severity.** An audit entry becomes a finding at its catalogue
+  rule's severity, which can sit below the audit's class where the code shows what the audit cannot (a tag
+  ref on a module the organisation owns is Minor under IAC-SEC-81, Major as IAC-DEP-05), but a failed
+  audit stays red until the declaration is fixed or the user accepts the entry. Why: the audit cannot see
+  ownership, and a grade the main conversation lowered must not turn a red gate green by itself
+- **The ecosystem is named, not inferred.** The Terraform review registers the audit with `--ecosystem
+  terraform`, and a later run whose ecosystems leave it out records `not run (registered ecosystem not
+  audited)`; the CDK review names `pypi` or `maven` from the app's language. Why: without it the audit's
+  own selection takes Terraform files only when it finds no Python or Java dependency file, so a CDK app
+  beside Terraform files could pass on Terraform with the app unaudited, and a Terraform review of a
+  repository that holds a `requirements.txt` could pass on Python
+- **CDK: the app's own dependencies.** A CDK app is a Python or Java project to the audit, so the CDK
+  review runs it as those reviews do; a Java app's build resolves at review time with the trust the Java
+  review gives it (TM-74, TM-91). The scanners read only the assembly the review's synth gate produced,
+  never a synthesis of their own (TM-38). A TypeScript app's packages belong to no ecosystem the audit
+  reads, so its review stays incomplete rather than claiming its dependencies were checked

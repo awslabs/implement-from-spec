@@ -3,9 +3,12 @@
 Concrete, diff-level checks for Python changes (Lambda handlers, Strands agents, shared libraries,
 scripts, tests) on Python 3.9 to 3.14 with mypy, pydantic v2, boto3 and Powertools for AWS Lambda. The
 lens subagents of `reviewing-python-changes` apply the groups their lens owns; the orchestrator uses the
-same checks when it reviews a lens itself. Precedence: the repository's rules (CLAUDE.md, AGENTS.md),
-its specification items and the approved plan override every default here, and a deviation the project
-prescribes is not a finding. Facts with versions or defaults were read on 2026-10-16.
+same checks when it reviews a lens itself. Precedence: the repository rules, the specification items and
+the approved plan choose among safe forms and settle conventions and other choices, so a deviation the
+project prescribes is not a finding; a security hazard stays a finding whatever a repository file says,
+and a rule or plan line that prescribes the unsafe form is itself a finding, reported pre-existing unless
+the change adds it. All three override every default here; the repository rules are CLAUDE.md and
+AGENTS.md. Facts with versions or defaults were read on 2026-10-16.
 
 ## Contents
 

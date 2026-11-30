@@ -1,0 +1,2415 @@
+{
+  "schema": "ifs-iac-scan-map/1",
+  "about": "Checkov check id to the AWS IaC security catalogue rule that owns its hazard (skills/iac-security-reviewer/references/security-dimensions.md), for Checkov >=3.3.19,<3.5. The single registry of Checkov ids: the catalogue's Maps to lines name the rule, this file names the checks. disposition gate: a new failure fails the gate; conditional: reported for triage against the rule's Applies when, never fails the gate alone; informational: not a finding under the catalogue, listed, never fails. A check absent here is unclassified: listed with its id, file and resource as \"unclassified, triage required\"; it never fails the gate and does not keep it from passing, and the review's triage step dispositions each one (a real hazard becomes a finding under the nearest IAC-SEC rule). disposition_by_framework (optional): a disposition for one framework that replaces the entry's disposition there, where one check judges different things per framework (CKV_AWS_53 to CKV_AWS_56 judge the flags of an aws_s3_bucket_public_access_block resource in Terraform, but on CloudFormation and CDK output they also fire on a bucket that declares no PublicAccessBlockConfiguration, which is not a finding because new buckets block public access by default; an explicit false flag there is caught by the Guard security baseline's S3_PUBLIC_ACCESS_BLOCK_ALL_TRUE). predicate: where the check is broader or narrower than the rule's hazard. frameworks: the Checkov frameworks that implement the check (secrets: the gate's second run, Checkov's secrets framework on the same tree). prefixes: the entry of every check id starting with the prefix that has no entry of its own. triage_aids: cfn-lint and cdk-nag ids the catalogue maps, for the main conversation's triage; they are not gate inputs.",
+  "checkov": ">=3.3.19,<3.5",
+  "checks": {
+    "CKV2_AWS_3": {
+      "rule": "IAC-SEC-73",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "only where the specification or the repository's rules require the service (IAC-SEC-73)",
+      "title": "Ensure GuardDuty is enabled to specific org/region"
+    },
+    "CKV2_AWS_5": {
+      "rule": "IAC-SEC-40",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "informational",
+      "predicate": "a security group attached to nothing exposes nothing; its rules are judged under IAC-SEC-40 once something uses it",
+      "title": "Ensure that Security Groups are attached to another resource"
+    },
+    "CKV2_AWS_6": {
+      "rule": "IAC-SEC-20",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "fires on any bucket without a Block Public Access resource; new buckets block public access by default (IAC-SEC-20 Minor unless the project requires the resource)",
+      "title": "Ensure that S3 bucket has a Public Access block"
+    },
+    "CKV2_AWS_8": {
+      "rule": "IAC-SEC-37",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "only where the specification states a recovery point, retention or backup requirement (IAC-SEC-37)",
+      "title": "Ensure that RDS clusters has backup plan of AWS Backup"
+    },
+    "CKV2_AWS_9": {
+      "rule": "IAC-SEC-37",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "only where the specification states a recovery point, retention or backup requirement (IAC-SEC-37)",
+      "title": "Ensure that EBS are added in the backup plans of AWS Backup"
+    },
+    "CKV2_AWS_10": {
+      "rule": "IAC-SEC-72",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "CloudWatch Logs delivery of a trail is a finding only where the specification requires it",
+      "title": "Ensure CloudTrail trails are integrated with CloudWatch Logs"
+    },
+    "CKV2_AWS_11": {
+      "rule": "IAC-SEC-74",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "title": "Ensure VPC flow logging is enabled in all VPCs"
+    },
+    "CKV2_AWS_12": {
+      "rule": "IAC-SEC-43",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "fires on any VPC whose default security group is not managed to deny all; declaring the default group is not required (IAC-SEC-43 Not a finding)",
+      "title": "Ensure the default security group of every VPC restricts all traffic"
+    },
+    "CKV2_AWS_18": {
+      "rule": "IAC-SEC-37",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "only where the specification states a recovery point, retention or backup requirement (IAC-SEC-37)",
+      "title": "Ensure that Elastic File System (Amazon EFS) file systems are added in the backup plans of AWS Backup"
+    },
+    "CKV2_AWS_20": {
+      "rule": "IAC-SEC-33",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "title": "Ensure that ALB redirects HTTP requests into HTTPS ones"
+    },
+    "CKV2_AWS_22": {
+      "rule": "IAC-SEC-09",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure an IAM User does not have access to the console"
+    },
+    "CKV2_AWS_28": {
+      "rule": "IAC-SEC-56",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "a web ACL is a policy choice: a finding only where the specification, the repository's rules or a demonstrated exposure requires one (IAC-SEC-56)",
+      "title": "Ensure public facing ALB are protected by WAF"
+    },
+    "CKV2_AWS_29": {
+      "rule": "IAC-SEC-56",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "a web ACL is a policy choice: a finding only where the specification, the repository's rules or a demonstrated exposure requires one (IAC-SEC-56)",
+      "title": "Ensure public API gateway are protected by WAF"
+    },
+    "CKV2_AWS_31": {
+      "rule": "IAC-SEC-75",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "title": "Ensure WAF2 has a Logging Configuration"
+    },
+    "CKV2_AWS_33": {
+      "rule": "IAC-SEC-56",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "a web ACL is a policy choice: a finding only where the specification, the repository's rules or a demonstrated exposure requires one (IAC-SEC-56)",
+      "title": "Ensure AppSync is protected by WAF"
+    },
+    "CKV2_AWS_34": {
+      "rule": "IAC-SEC-66",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "fires on every String or StringList parameter; only a secret in one is the finding",
+      "title": "AWS SSM Parameter should be Encrypted"
+    },
+    "CKV2_AWS_36": {
+      "rule": "IAC-SEC-82",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure terraform is not sending SSM secrets to untrusted domains over HTTP"
+    },
+    "CKV2_AWS_40": {
+      "rule": "IAC-SEC-01",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure AWS IAM policy does not allow full IAM privileges"
+    },
+    "CKV2_AWS_43": {
+      "rule": "IAC-SEC-21",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure S3 Bucket does not allow access to all Authenticated users"
+    },
+    "CKV2_AWS_45": {
+      "rule": "IAC-SEC-73",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "only where the specification or the repository's rules require the service (IAC-SEC-73)",
+      "title": "Ensure AWS Config recorder is enabled to record all supported resources"
+    },
+    "CKV2_AWS_46": {
+      "rule": "IAC-SEC-58",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "title": "Ensure AWS CloudFront Distribution with S3 have Origin Access set to enabled"
+    },
+    "CKV2_AWS_48": {
+      "rule": "IAC-SEC-73",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "only where the specification or the repository's rules require the service (IAC-SEC-73)",
+      "title": "Ensure AWS Config must record all possible resources"
+    },
+    "CKV2_AWS_56": {
+      "rule": "IAC-SEC-06",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure AWS Managed IAMFullAccess IAM policy is not used."
+    },
+    "CKV2_AWS_57": {
+      "rule": "IAC-SEC-67",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "title": "Ensure Secrets Manager secrets should have automatic rotation enabled"
+    },
+    "CKV2_AWS_58": {
+      "rule": "IAC-SEC-35",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "only where the specification or the repository's rules mark the resource must-not-delete (IAC-SEC-35)",
+      "title": "Ensure AWS Neptune cluster deletion protection is enabled"
+    },
+    "CKV2_AWS_61": {
+      "rule": "IAC-SEC-77",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "informational",
+      "predicate": "a lifecycle configuration is a cost and retention choice; a finding only under IAC-SEC-77 for a log bucket whose retention the specification bounds",
+      "title": "Ensure that an S3 bucket has a lifecycle configuration"
+    },
+    "CKV2_AWS_62": {
+      "rule": "IAC-SEC-75",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "informational",
+      "predicate": "event notifications are an integration choice, not an audit control; request-level audit is IAC-SEC-75's access logging",
+      "title": "Ensure S3 buckets should have event notifications enabled"
+    },
+    "CKV2_AWS_64": {
+      "rule": "IAC-SEC-16",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "fires on a key with no explicit key policy (the default key policy grants the account); judge the policy the key gets under IAC-SEC-16",
+      "title": "Ensure KMS key Policy is defined"
+    },
+    "CKV2_AWS_65": {
+      "rule": "IAC-SEC-21",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "fires when ownership controls are missing as well as when ACLs are re-enabled; new buckets disable ACLs by default",
+      "title": "Ensure access control lists for S3 buckets are disabled"
+    },
+    "CKV2_AWS_69": {
+      "rule": "IAC-SEC-32",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "title": "Ensure AWS RDS database instance configured with encryption in transit"
+    },
+    "CKV2_AWS_72": {
+      "rule": "IAC-SEC-57",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure AWS CloudFront origin protocol policy enforces HTTPS-only"
+    },
+    "CKV2_AWS_73": {
+      "rule": "IAC-SEC-29",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "a customer managed key is a finding only where the specification, the repository's rules or a compliance regime requires one (IAC-SEC-29)",
+      "title": "Ensure AWS SQS uses CMK not AWS default keys for encryption"
+    },
+    "CKV2_AWS_74": {
+      "rule": "IAC-SEC-33",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "title": "Ensure AWS Load Balancers use strong ciphers"
+    },
+    "CKV_AWS_1": {
+      "rule": "IAC-SEC-01",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure IAM policies that allow full \"*-*\" administrative privileges are not created"
+    },
+    "CKV_AWS_2": {
+      "rule": "IAC-SEC-33",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "title": "Ensure ALB protocol is HTTPS"
+    },
+    "CKV_AWS_3": {
+      "rule": "IAC-SEC-27",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure all data stored in the EBS is securely encrypted"
+    },
+    "CKV_AWS_5": {
+      "rule": "IAC-SEC-27",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure all data stored in the Elasticsearch is securely encrypted at rest"
+    },
+    "CKV_AWS_6": {
+      "rule": "IAC-SEC-32",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "title": "Ensure all Elasticsearch has node-to-node encryption enabled"
+    },
+    "CKV_AWS_7": {
+      "rule": "IAC-SEC-30",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "title": "Ensure rotation for customer created CMKs is enabled"
+    },
+    "CKV_AWS_16": {
+      "rule": "IAC-SEC-27",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure all data stored in the RDS is securely encrypted at rest"
+    },
+    "CKV_AWS_17": {
+      "rule": "IAC-SEC-44",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure all data stored in RDS is not publicly accessible"
+    },
+    "CKV_AWS_18": {
+      "rule": "IAC-SEC-75",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "title": "Ensure the S3 bucket has access logging enabled"
+    },
+    "CKV_AWS_19": {
+      "rule": "IAC-SEC-27",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "informational",
+      "predicate": "fires on a missing S3 encryption configuration; S3 applies SSE-S3 to every new object, so a missing configuration is not a finding (IAC-SEC-27 Not a finding)",
+      "title": "Ensure all data stored in the S3 bucket is securely encrypted at rest"
+    },
+    "CKV_AWS_20": {
+      "rule": "IAC-SEC-21",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "S3 Bucket has an ACL defined which allows public READ access."
+    },
+    "CKV_AWS_21": {
+      "rule": "IAC-SEC-26",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "title": "Ensure all data stored in the S3 bucket have versioning enabled"
+    },
+    "CKV_AWS_23": {
+      "rule": "IAC-SEC-40",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "informational",
+      "predicate": "a rule description is documentation hygiene, not exposure; the ingress itself is judged under IAC-SEC-40",
+      "title": "Ensure every security group and rule has a description"
+    },
+    "CKV_AWS_24": {
+      "rule": "IAC-SEC-40",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure no security groups allow ingress from 0.0.0.0:0 to port 22"
+    },
+    "CKV_AWS_25": {
+      "rule": "IAC-SEC-40",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure no security groups allow ingress from 0.0.0.0:0 to port 3389"
+    },
+    "CKV_AWS_26": {
+      "rule": "IAC-SEC-27",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure all data stored in the SNS topic is encrypted"
+    },
+    "CKV_AWS_27": {
+      "rule": "IAC-SEC-27",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "fires on a queue with no encryption attributes, which SSE-SQS encrypts by default (IAC-SEC-27 Not a finding); an explicit SqsManagedSseEnabled or sqs_managed_sse_enabled false is the finding",
+      "title": "Ensure all data stored in the SQS queue is encrypted"
+    },
+    "CKV_AWS_28": {
+      "rule": "IAC-SEC-37",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "only where the specification states a recovery point, retention or backup requirement (IAC-SEC-37)",
+      "title": "Ensure DynamoDB point in time recovery (backup) is enabled"
+    },
+    "CKV_AWS_29": {
+      "rule": "IAC-SEC-27",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure all data stored in the ElastiCache Replication Group is securely encrypted at rest"
+    },
+    "CKV_AWS_30": {
+      "rule": "IAC-SEC-32",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "title": "Ensure all data stored in the ElastiCache Replication Group is securely encrypted at transit"
+    },
+    "CKV_AWS_31": {
+      "rule": "IAC-SEC-32",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "title": "Ensure all data stored in the ElastiCache Replication Group is securely encrypted at transit and has auth token"
+    },
+    "CKV_AWS_32": {
+      "rule": "IAC-SEC-11",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure ECR policy is not set to public"
+    },
+    "CKV_AWS_33": {
+      "rule": "IAC-SEC-16",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure KMS key policy does not contain wildcard (*) principal"
+    },
+    "CKV_AWS_34": {
+      "rule": "IAC-SEC-57",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "gate",
+      "predicate": "allow-all for a public static site the specification allows on HTTP is not a finding (IAC-SEC-57)",
+      "title": "Ensure CloudFront distribution ViewerProtocolPolicy is set to HTTPS"
+    },
+    "CKV_AWS_35": {
+      "rule": "IAC-SEC-72",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "a trail without a customer managed key is a finding only where the specification requires one",
+      "title": "Ensure CloudTrail logs are encrypted at rest using KMS CMKs"
+    },
+    "CKV_AWS_36": {
+      "rule": "IAC-SEC-72",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure CloudTrail log file validation is enabled"
+    },
+    "CKV_AWS_37": {
+      "rule": "IAC-SEC-76",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "title": "Ensure Amazon EKS control plane logging is enabled for all log types"
+    },
+    "CKV_AWS_38": {
+      "rule": "IAC-SEC-44",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure Amazon EKS public endpoint not accessible to 0.0.0.0/0"
+    },
+    "CKV_AWS_39": {
+      "rule": "IAC-SEC-44",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "gate",
+      "predicate": "fires on any public EKS endpoint, CIDR-restricted ones included; a public endpoint limited to CIDRs the specification lists is not a finding (IAC-SEC-44)",
+      "title": "Ensure Amazon EKS public endpoint disabled"
+    },
+    "CKV_AWS_40": {
+      "rule": "IAC-SEC-07",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure IAM policies are attached only to groups or roles (Reducing access management complexity may in-turn reduce opportunity for a principal to inadvertently receive or retain excessive privileges.)"
+    },
+    "CKV_AWS_41": {
+      "rule": "IAC-SEC-80",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure no hard coded AWS access key and secret key exists in provider"
+    },
+    "CKV_AWS_42": {
+      "rule": "IAC-SEC-27",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "Checkov fails encrypted (Encrypted) unset and false alike (Checkov 3.3.19 EFSEncryptionEnabled: missing value fails). IAC-SEC-27: a new file system with encrypted = false (Encrypted: false, CDK encrypted=False), or with it unset for personal, financial or secret data, is Major unsure (confirm the Region has the EFS default-encryption change); unset otherwise is not a finding, since new file systems are encrypted by default; confirm what the code sets and the data's class",
+      "title": "Ensure EFS is securely encrypted"
+    },
+    "CKV_AWS_43": {
+      "rule": "IAC-SEC-27",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure Kinesis Stream is securely encrypted"
+    },
+    "CKV_AWS_44": {
+      "rule": "IAC-SEC-27",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure Neptune storage is securely encrypted"
+    },
+    "CKV_AWS_45": {
+      "rule": "IAC-SEC-60",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure no hard-coded secrets exist in lambda environment"
+    },
+    "CKV_AWS_46": {
+      "rule": "IAC-SEC-48",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure no hard-coded secrets exist in EC2 user data"
+    },
+    "CKV_AWS_47": {
+      "rule": "IAC-SEC-27",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure DAX is encrypted at rest (default is unencrypted)"
+    },
+    "CKV_AWS_49": {
+      "rule": "IAC-SEC-01",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure no IAM policies documents allow \"*\" as a statement's actions"
+    },
+    "CKV_AWS_51": {
+      "rule": "IAC-SEC-83",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure ECR Image Tags are immutable"
+    },
+    "CKV_AWS_53": {
+      "rule": "IAC-SEC-20",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "gate",
+      "disposition_by_framework": {
+        "cloudformation": "conditional"
+      },
+      "title": "Ensure S3 bucket has block public ACLS enabled"
+    },
+    "CKV_AWS_54": {
+      "rule": "IAC-SEC-20",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "gate",
+      "disposition_by_framework": {
+        "cloudformation": "conditional"
+      },
+      "title": "Ensure S3 bucket has block public policy enabled"
+    },
+    "CKV_AWS_55": {
+      "rule": "IAC-SEC-20",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "gate",
+      "disposition_by_framework": {
+        "cloudformation": "conditional"
+      },
+      "title": "Ensure S3 bucket has ignore public ACLs enabled"
+    },
+    "CKV_AWS_56": {
+      "rule": "IAC-SEC-20",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "gate",
+      "disposition_by_framework": {
+        "cloudformation": "conditional"
+      },
+      "title": "Ensure S3 bucket has 'restrict_public_buckets' enabled"
+    },
+    "CKV_AWS_57": {
+      "rule": "IAC-SEC-21",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "S3 Bucket has an ACL defined which allows public WRITE access."
+    },
+    "CKV_AWS_59": {
+      "rule": "IAC-SEC-54",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "gate",
+      "predicate": "fires on authorization NONE, CORS OPTIONS methods and endpoints the specification names public included (IAC-SEC-54 Not a finding)",
+      "title": "Ensure there is no open access to back-end resources through API"
+    },
+    "CKV_AWS_60": {
+      "rule": "IAC-SEC-11",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure IAM role allows only specific services or principals to assume it"
+    },
+    "CKV_AWS_61": {
+      "rule": "IAC-SEC-11",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure AWS IAM policy does not allow assume role permission across all services"
+    },
+    "CKV_AWS_62": {
+      "rule": "IAC-SEC-01",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure IAM policies that allow full \"*-*\" administrative privileges are not created"
+    },
+    "CKV_AWS_63": {
+      "rule": "IAC-SEC-01",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure no IAM policies documents allow \"*\" as a statement's actions"
+    },
+    "CKV_AWS_64": {
+      "rule": "IAC-SEC-27",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure all data stored in the Redshift cluster is securely encrypted at rest"
+    },
+    "CKV_AWS_66": {
+      "rule": "IAC-SEC-77",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "title": "Ensure that CloudWatch Log Group specifies retention days"
+    },
+    "CKV_AWS_67": {
+      "rule": "IAC-SEC-72",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure CloudTrail is enabled in all Regions"
+    },
+    "CKV_AWS_68": {
+      "rule": "IAC-SEC-56",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "a web ACL is a policy choice: a finding only where the specification, the repository's rules or a demonstrated exposure requires one (IAC-SEC-56)",
+      "title": "CloudFront Distribution should have WAF enabled"
+    },
+    "CKV_AWS_69": {
+      "rule": "IAC-SEC-44",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure MQ Broker is not publicly exposed"
+    },
+    "CKV_AWS_70": {
+      "rule": "IAC-SEC-22",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure S3 bucket does not allow an action with any Principal"
+    },
+    "CKV_AWS_71": {
+      "rule": "IAC-SEC-76",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "title": "Ensure Redshift Cluster logging is enabled"
+    },
+    "CKV_AWS_74": {
+      "rule": "IAC-SEC-27",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure DocumentDB is encrypted at rest (default is unencrypted)"
+    },
+    "CKV_AWS_76": {
+      "rule": "IAC-SEC-75",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "title": "Ensure API Gateway has Access Logging enabled"
+    },
+    "CKV_AWS_79": {
+      "rule": "IAC-SEC-47",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure Instance Metadata Service Version 1 is not enabled"
+    },
+    "CKV_AWS_80": {
+      "rule": "IAC-SEC-76",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "title": "Ensure MSK Cluster logging is enabled"
+    },
+    "CKV_AWS_83": {
+      "rule": "IAC-SEC-32",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "gate",
+      "disposition_by_framework": {
+        "cloudformation": "conditional"
+      },
+      "predicate": "Terraform (aws_opensearch_domain, aws_elasticsearch_domain): Checkov 3.3.19 fails only an explicit enforce_https = false, a hazard under IAC-SEC-32, and passes a domain without a domain_endpoint_options block, which IAC-SEC-32 also reports (no documented default) for the reviewer to find; enforce_https unset inside a declared block is not a finding (the provider default true applies there). CloudFormation (AWS::Elasticsearch::Domain only): Checkov fails EnforceHTTPS unset as well as false; unset is IAC-SEC-32 Major unsure (no documented service default; CDK's enforce_https defaults to false), so it is judged in triage",
+      "title": "Ensure Elasticsearch Domain enforces HTTPS"
+    },
+    "CKV_AWS_84": {
+      "rule": "IAC-SEC-76",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "title": "Ensure Elasticsearch Domain Logging is enabled"
+    },
+    "CKV_AWS_86": {
+      "rule": "IAC-SEC-75",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "title": "Ensure CloudFront distribution has Access Logging enabled"
+    },
+    "CKV_AWS_87": {
+      "rule": "IAC-SEC-44",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Redshift cluster should not be publicly accessible"
+    },
+    "CKV_AWS_88": {
+      "rule": "IAC-SEC-42",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "title": "EC2 instance should not have public IP."
+    },
+    "CKV_AWS_91": {
+      "rule": "IAC-SEC-75",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "title": "Ensure the ELBv2 (Application/Network) has access logging enabled"
+    },
+    "CKV_AWS_92": {
+      "rule": "IAC-SEC-75",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "title": "Ensure the ELB has access logging enabled"
+    },
+    "CKV_AWS_95": {
+      "rule": "IAC-SEC-75",
+      "frameworks": [
+        "cloudformation"
+      ],
+      "disposition": "conditional",
+      "title": "Ensure API Gateway V2 has Access Logging enabled"
+    },
+    "CKV_AWS_96": {
+      "rule": "IAC-SEC-27",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure all data stored in Aurora is securely encrypted at rest"
+    },
+    "CKV_AWS_100": {
+      "rule": "IAC-SEC-40",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure AWS EKS node group does not have implicit SSH access from 0.0.0.0/0"
+    },
+    "CKV_AWS_103": {
+      "rule": "IAC-SEC-33",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "title": "Ensure that load balancer is using at least TLS 1.2"
+    },
+    "CKV_AWS_105": {
+      "rule": "IAC-SEC-32",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "title": "Ensure Redshift uses SSL"
+    },
+    "CKV_AWS_106": {
+      "rule": "IAC-SEC-28",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure EBS default encryption is enabled"
+    },
+    "CKV_AWS_107": {
+      "rule": "IAC-SEC-05",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure IAM policies does not allow credentials exposure"
+    },
+    "CKV_AWS_108": {
+      "rule": "IAC-SEC-05",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure IAM policies does not allow data exfiltration"
+    },
+    "CKV_AWS_109": {
+      "rule": "IAC-SEC-04",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure IAM policies does not allow permissions management / resource exposure without constraints"
+    },
+    "CKV_AWS_110": {
+      "rule": "IAC-SEC-04",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure IAM policies does not allow privilege escalation"
+    },
+    "CKV_AWS_111": {
+      "rule": "IAC-SEC-01",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure IAM policies does not allow write access without constraints"
+    },
+    "CKV_AWS_118": {
+      "rule": "IAC-SEC-76",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "informational",
+      "predicate": "Enhanced Monitoring is operational telemetry, not an audit log; a finding only where the specification requires it",
+      "title": "Ensure that enhanced monitoring is enabled for Amazon RDS instances"
+    },
+    "CKV_AWS_119": {
+      "rule": "IAC-SEC-29",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "a customer managed key is a finding only where the specification, the repository's rules or a compliance regime requires one (IAC-SEC-29)",
+      "title": "Ensure DynamoDB Tables are encrypted using a KMS Customer Managed CMK"
+    },
+    "CKV_AWS_121": {
+      "rule": "IAC-SEC-73",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "only where the specification or the repository's rules require the service (IAC-SEC-73)",
+      "title": "Ensure AWS Config is enabled in all regions"
+    },
+    "CKV_AWS_130": {
+      "rule": "IAC-SEC-42",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "title": "Ensure VPC subnets do not assign public IP by default"
+    },
+    "CKV_AWS_133": {
+      "rule": "IAC-SEC-37",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "only where the specification states a recovery point, retention or backup requirement (IAC-SEC-37)",
+      "title": "Ensure that RDS instances has backup policy"
+    },
+    "CKV_AWS_134": {
+      "rule": "IAC-SEC-37",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "only where the specification states a recovery point, retention or backup requirement (IAC-SEC-37)",
+      "title": "Ensure that Amazon ElastiCache Redis clusters have automatic backup turned on"
+    },
+    "CKV_AWS_137": {
+      "rule": "IAC-SEC-44",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure that Elasticsearch is configured inside a VPC"
+    },
+    "CKV_AWS_139": {
+      "rule": "IAC-SEC-35",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "only where the specification or the repository's rules mark the resource must-not-delete (IAC-SEC-35)",
+      "title": "Ensure that RDS clusters have deletion protection enabled"
+    },
+    "CKV_AWS_140": {
+      "rule": "IAC-SEC-28",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure that RDS global clusters are encrypted"
+    },
+    "CKV_AWS_143": {
+      "rule": "IAC-SEC-26",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "title": "Ensure that S3 bucket has lock configuration enabled by default"
+    },
+    "CKV_AWS_144": {
+      "rule": "IAC-SEC-37",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "cross-region replication is a recovery choice: a finding only where the specification states a recovery point or Region-loss requirement (IAC-SEC-37)",
+      "title": "Ensure that S3 bucket has cross-region replication enabled"
+    },
+    "CKV_AWS_145": {
+      "rule": "IAC-SEC-29",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "informational",
+      "predicate": "fires when a bucket is not encrypted with KMS, SSE-S3 included; a customer managed key is a finding only where IAC-SEC-29 applies",
+      "title": "Ensure that S3 buckets are encrypted with KMS by default"
+    },
+    "CKV_AWS_146": {
+      "rule": "IAC-SEC-28",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure that RDS database cluster snapshot is encrypted"
+    },
+    "CKV_AWS_148": {
+      "rule": "IAC-SEC-43",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "fires on an aws_default_vpc resource; declaring it with no rules is not a finding (IAC-SEC-43)",
+      "title": "Ensure no default VPC is planned to be provisioned"
+    },
+    "CKV_AWS_149": {
+      "rule": "IAC-SEC-29",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "a customer managed key is a finding only where the specification, the repository's rules or a compliance regime requires one (IAC-SEC-29)",
+      "title": "Ensure that Secrets Manager secret is encrypted using KMS CMK"
+    },
+    "CKV_AWS_150": {
+      "rule": "IAC-SEC-35",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "only where the specification or the repository's rules mark the resource must-not-delete (IAC-SEC-35)",
+      "title": "Ensure that Load Balancer has deletion protection enabled"
+    },
+    "CKV_AWS_157": {
+      "rule": "IAC-SEC-37",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "Multi-AZ is an availability and recovery choice: a finding only where the specification states an availability or recovery requirement (IAC-SEC-37)",
+      "title": "Ensure that RDS instances have Multi-AZ enabled"
+    },
+    "CKV_AWS_158": {
+      "rule": "IAC-SEC-29",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "a customer managed key is a finding only where the specification, the repository's rules or a compliance regime requires one (IAC-SEC-29)",
+      "title": "Ensure that CloudWatch Log Group is encrypted by KMS"
+    },
+    "CKV_AWS_161": {
+      "rule": "IAC-SEC-39",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "IAM database authentication is a finding only where the specification or the repository's rules require it (IAC-SEC-39)",
+      "title": "Ensure RDS database has IAM authentication enabled"
+    },
+    "CKV_AWS_162": {
+      "rule": "IAC-SEC-39",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "IAM database authentication is a finding only where the specification or the repository's rules require it (IAC-SEC-39)",
+      "title": "Ensure RDS cluster has IAM authentication enabled"
+    },
+    "CKV_AWS_163": {
+      "rule": "IAC-SEC-83",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "scan on push missing is Minor where registry-level scanning is not visible, Major where the specification requires image scanning",
+      "title": "Ensure ECR image scanning on push is enabled"
+    },
+    "CKV_AWS_165": {
+      "rule": "IAC-SEC-37",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "only where the specification states a recovery point, retention or backup requirement (IAC-SEC-37)",
+      "title": "Ensure DynamoDB point in time recovery (backup) is enabled for global tables"
+    },
+    "CKV_AWS_166": {
+      "rule": "IAC-SEC-29",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "a customer managed key is a finding only where the specification, the repository's rules or a compliance regime requires one (IAC-SEC-29)",
+      "title": "Ensure Backup Vault is encrypted at rest using KMS CMK"
+    },
+    "CKV_AWS_167": {
+      "rule": "IAC-SEC-11",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure Glacier Vault access policy is not public by only allowing specific services or principals to access it"
+    },
+    "CKV_AWS_168": {
+      "rule": "IAC-SEC-11",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure SQS queue policy is not public by only allowing specific services or principals to access it"
+    },
+    "CKV_AWS_169": {
+      "rule": "IAC-SEC-11",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure SNS topic policy is not public by only allowing specific services or principals to access it"
+    },
+    "CKV_AWS_174": {
+      "rule": "IAC-SEC-57",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "asks for a TLS 1.2 or later viewer policy; the minimum is the specification's choice, and the default CloudFront certificate cannot set it (IAC-SEC-57 Not a finding)",
+      "title": "Verify CloudFront Distribution Viewer Certificate is using TLS v1.2 or higher"
+    },
+    "CKV_AWS_182": {
+      "rule": "IAC-SEC-29",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "a customer managed key is a finding only where the specification, the repository's rules or a compliance regime requires one (IAC-SEC-29)",
+      "title": "Ensure DocumentDB is encrypted by KMS using a customer managed Key (CMK)"
+    },
+    "CKV_AWS_183": {
+      "rule": "IAC-SEC-29",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "a customer managed key is a finding only where the specification, the repository's rules or a compliance regime requires one (IAC-SEC-29)",
+      "title": "Ensure EBS Snapshot Copy is encrypted by KMS using a customer managed Key (CMK)"
+    },
+    "CKV_AWS_184": {
+      "rule": "IAC-SEC-29",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "a customer managed key is a finding only where the specification, the repository's rules or a compliance regime requires one (IAC-SEC-29)",
+      "title": "Ensure resource is encrypted by KMS using a customer managed Key (CMK)"
+    },
+    "CKV_AWS_185": {
+      "rule": "IAC-SEC-29",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "a customer managed key is a finding only where the specification, the repository's rules or a compliance regime requires one (IAC-SEC-29)",
+      "title": "Ensure Kinesis Stream is encrypted by KMS using a customer managed Key (CMK)"
+    },
+    "CKV_AWS_189": {
+      "rule": "IAC-SEC-29",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "a customer managed key is a finding only where the specification, the repository's rules or a compliance regime requires one (IAC-SEC-29)",
+      "title": "Ensure EBS Volume is encrypted by KMS using a customer managed Key (CMK)"
+    },
+    "CKV_AWS_191": {
+      "rule": "IAC-SEC-29",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "a customer managed key is a finding only where the specification, the repository's rules or a compliance regime requires one (IAC-SEC-29)",
+      "title": "Ensure ElastiCache replication group is encrypted by KMS using a customer managed Key (CMK)"
+    },
+    "CKV_AWS_197": {
+      "rule": "IAC-SEC-76",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "title": "Ensure MQ Broker Audit logging is enabled"
+    },
+    "CKV_AWS_201": {
+      "rule": "IAC-SEC-29",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "a customer managed key is a finding only where the specification, the repository's rules or a compliance regime requires one (IAC-SEC-29)",
+      "title": "Ensure MemoryDB is encrypted at rest using KMS CMKs"
+    },
+    "CKV_AWS_202": {
+      "rule": "IAC-SEC-32",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "title": "Ensure MemoryDB data is encrypted in transit"
+    },
+    "CKV_AWS_205": {
+      "rule": "IAC-SEC-45",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure to Limit AMI launch Permissions"
+    },
+    "CKV_AWS_223": {
+      "rule": "IAC-SEC-76",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "title": "Ensure ECS Cluster enables logging of ECS Exec"
+    },
+    "CKV_AWS_227": {
+      "rule": "IAC-SEC-31",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure KMS key is enabled"
+    },
+    "CKV_AWS_228": {
+      "rule": "IAC-SEC-32",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "title": "Verify Elasticsearch domain is using an up to date TLS policy"
+    },
+    "CKV_AWS_229": {
+      "rule": "IAC-SEC-40",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure no NACL allow ingress from 0.0.0.0:0 to port 21"
+    },
+    "CKV_AWS_230": {
+      "rule": "IAC-SEC-40",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure no NACL allow ingress from 0.0.0.0:0 to port 20"
+    },
+    "CKV_AWS_231": {
+      "rule": "IAC-SEC-40",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure no NACL allow ingress from 0.0.0.0:0 to port 3389"
+    },
+    "CKV_AWS_232": {
+      "rule": "IAC-SEC-40",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure no NACL allow ingress from 0.0.0.0:0 to port 22"
+    },
+    "CKV_AWS_238": {
+      "rule": "IAC-SEC-73",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "only where the specification or the repository's rules require the service (IAC-SEC-73)",
+      "title": "Ensure that GuardDuty detector is enabled"
+    },
+    "CKV_AWS_239": {
+      "rule": "IAC-SEC-32",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "title": "Ensure DAX cluster endpoint is using TLS"
+    },
+    "CKV_AWS_247": {
+      "rule": "IAC-SEC-29",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "a customer managed key is a finding only where the specification, the repository's rules or a compliance regime requires one (IAC-SEC-29)",
+      "title": "Ensure all data stored in the Elasticsearch is encrypted with a CMK"
+    },
+    "CKV_AWS_248": {
+      "rule": "IAC-SEC-43",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "title": "Ensure that Elasticsearch is not using the default Security Group"
+    },
+    "CKV_AWS_249": {
+      "rule": "IAC-SEC-51",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure that the Execution Role ARN and the Task Role ARN are different in ECS Task definitions"
+    },
+    "CKV_AWS_251": {
+      "rule": "IAC-SEC-72",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure CloudTrail logging is enabled"
+    },
+    "CKV_AWS_252": {
+      "rule": "IAC-SEC-72",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "an SNS topic on a trail is a finding only where the specification asks for notifications",
+      "title": "Ensure CloudTrail defines an SNS Topic"
+    },
+    "CKV_AWS_258": {
+      "rule": "IAC-SEC-54",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure that Lambda function URLs AuthType is not None"
+    },
+    "CKV_AWS_260": {
+      "rule": "IAC-SEC-40",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure no security groups allow ingress from 0.0.0.0:0 to port 80"
+    },
+    "CKV_AWS_266": {
+      "rule": "IAC-SEC-29",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "a customer managed key is a finding only where the specification, the repository's rules or a compliance regime requires one (IAC-SEC-29)",
+      "title": "Ensure DB Snapshot copy uses CMK"
+    },
+    "CKV_AWS_272": {
+      "rule": "IAC-SEC-84",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "code signing only where the specification or the repository's rules require it",
+      "title": "Ensure AWS Lambda function is configured to validate code-signing"
+    },
+    "CKV_AWS_273": {
+      "rule": "IAC-SEC-09",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure access is controlled through SSO and not AWS IAM defined users"
+    },
+    "CKV_AWS_274": {
+      "rule": "IAC-SEC-06",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Disallow IAM roles, users, and groups from using the AWS AdministratorAccess policy"
+    },
+    "CKV_AWS_275": {
+      "rule": "IAC-SEC-06",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Disallow policies from using the AWS AdministratorAccess policy"
+    },
+    "CKV_AWS_277": {
+      "rule": "IAC-SEC-40",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure no security groups allow ingress from 0.0.0.0:0 to port -1"
+    },
+    "CKV_AWS_283": {
+      "rule": "IAC-SEC-11",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure no IAM policies documents allow ALL or any AWS principal permissions to the resource"
+    },
+    "CKV_AWS_285": {
+      "rule": "IAC-SEC-76",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "title": "Ensure State Machine has execution history logging enabled"
+    },
+    "CKV_AWS_286": {
+      "rule": "IAC-SEC-04",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure IAM policies does not allow privilege escalation"
+    },
+    "CKV_AWS_287": {
+      "rule": "IAC-SEC-05",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure IAM policies does not allow credentials exposure"
+    },
+    "CKV_AWS_288": {
+      "rule": "IAC-SEC-05",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure IAM policies does not allow data exfiltration"
+    },
+    "CKV_AWS_289": {
+      "rule": "IAC-SEC-04",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure IAM policies does not allow permissions management / resource exposure without constraints"
+    },
+    "CKV_AWS_290": {
+      "rule": "IAC-SEC-01",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure IAM policies does not allow write access without constraints"
+    },
+    "CKV_AWS_293": {
+      "rule": "IAC-SEC-35",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "only where the specification or the repository's rules mark the resource must-not-delete (IAC-SEC-35)",
+      "title": "Ensure that AWS database instances have deletion protection enabled"
+    },
+    "CKV_AWS_301": {
+      "rule": "IAC-SEC-14",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure that AWS Lambda function is not publicly accessible"
+    },
+    "CKV_AWS_302": {
+      "rule": "IAC-SEC-45",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure DB Snapshots are not Public"
+    },
+    "CKV_AWS_303": {
+      "rule": "IAC-SEC-12",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure SSM documents are not Public"
+    },
+    "CKV_AWS_304": {
+      "rule": "IAC-SEC-67",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "title": "Ensure Secrets Manager secrets should be rotated within 90 days"
+    },
+    "CKV_AWS_309": {
+      "rule": "IAC-SEC-54",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure API GatewayV2 routes specify an authorization type"
+    },
+    "CKV_AWS_317": {
+      "rule": "IAC-SEC-76",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "title": "Ensure Elasticsearch Domain Audit Logging is enabled"
+    },
+    "CKV_AWS_325": {
+      "rule": "IAC-SEC-76",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "title": "Ensure that RDS Cluster audit logging is enabled for MySQL engine"
+    },
+    "CKV_AWS_327": {
+      "rule": "IAC-SEC-29",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "a customer managed key is a finding only where the specification, the repository's rules or a compliance regime requires one (IAC-SEC-29)",
+      "title": "Ensure RDS Clusters are encrypted using KMS CMKs"
+    },
+    "CKV_AWS_333": {
+      "rule": "IAC-SEC-42",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "title": "Ensure ECS services do not have public IP addresses assigned to them automatically"
+    },
+    "CKV_AWS_334": {
+      "rule": "IAC-SEC-49",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure ECS containers should run as non-privileged"
+    },
+    "CKV_AWS_335": {
+      "rule": "IAC-SEC-49",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure ECS task definitions should not share the host's process namespace"
+    },
+    "CKV_AWS_336": {
+      "rule": "IAC-SEC-50",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "title": "Ensure ECS containers are limited to read-only access to root filesystems"
+    },
+    "CKV_AWS_338": {
+      "rule": "IAC-SEC-77",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "only where the specification requires a retention of a year or more",
+      "title": "Ensure CloudWatch log groups retains logs for at least 1 year"
+    },
+    "CKV_AWS_341": {
+      "rule": "IAC-SEC-47",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "the hop limit is a policy choice: a finding only where the specification, the repository's rules or a demonstrated exposure keeps containers from the instance credentials",
+      "title": "Ensure Launch template should not have a metadata response hop limit greater than 1"
+    },
+    "CKV_AWS_343": {
+      "rule": "IAC-SEC-37",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "only where the specification states a recovery point, retention or backup requirement (IAC-SEC-37)",
+      "title": "Ensure Amazon Redshift clusters should have automatic snapshots enabled"
+    },
+    "CKV_AWS_347": {
+      "rule": "IAC-SEC-29",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "a customer managed key is a finding only where the specification, the repository's rules or a compliance regime requires one (IAC-SEC-29)",
+      "title": "Ensure Neptune is encrypted by KMS using a customer managed Key (CMK)"
+    },
+    "CKV_AWS_352": {
+      "rule": "IAC-SEC-40",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure NACL ingress does not allow all Ports"
+    },
+    "CKV_AWS_354": {
+      "rule": "IAC-SEC-29",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "a customer managed key is a finding only where the specification, the repository's rules or a compliance regime requires one (IAC-SEC-29)",
+      "title": "Ensure RDS Performance Insights are encrypted using KMS CMKs"
+    },
+    "CKV_AWS_355": {
+      "rule": "IAC-SEC-01",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure no IAM policies documents allow \"*\" as a statement's resource for restrictable actions"
+    },
+    "CKV_AWS_356": {
+      "rule": "IAC-SEC-01",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure no IAM policies documents allow \"*\" as a statement's resource for restrictable actions"
+    },
+    "CKV_AWS_358": {
+      "rule": "IAC-SEC-18",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure AWS GitHub Actions OIDC authorization policies only allow safe claims and claim order"
+    },
+    "CKV_AWS_359": {
+      "rule": "IAC-SEC-39",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "IAM database authentication is a finding only where the specification or the repository's rules require it (IAC-SEC-39)",
+      "title": "Neptune DB clusters should have IAM database authentication enabled"
+    },
+    "CKV_AWS_360": {
+      "rule": "IAC-SEC-37",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "only where the specification states a recovery point, retention or backup requirement (IAC-SEC-37)",
+      "title": "Ensure DocumentDB has an adequate backup retention period"
+    },
+    "CKV_AWS_361": {
+      "rule": "IAC-SEC-37",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "predicate": "only where the specification states a recovery point, retention or backup requirement (IAC-SEC-37)",
+      "title": "Ensure that Neptune DB cluster has automated backups enabled with adequate retention"
+    },
+    "CKV_AWS_363": {
+      "rule": "IAC-SEC-52",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure Lambda Runtime is not deprecated"
+    },
+    "CKV_AWS_364": {
+      "rule": "IAC-SEC-14",
+      "frameworks": [
+        "cloudformation",
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure that AWS Lambda function permissions delegated to AWS services are limited by SourceArn or SourceAccount"
+    },
+    "CKV_AWS_375": {
+      "rule": "IAC-SEC-21",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure AWS S3 bucket does not have global view ACL permissions enabled"
+    },
+    "CKV_AWS_378": {
+      "rule": "IAC-SEC-33",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "title": "Ensure AWS Load Balancer doesn't use HTTP protocol"
+    },
+    "CKV_AWS_379": {
+      "rule": "IAC-SEC-25",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "gate",
+      "predicate": "checks only buckets with a public ACL; a private bucket without a TLS-only policy is IAC-SEC-25 for the reviewer",
+      "title": "Ensure AWS S3 bucket is configured with secure data transport policy"
+    },
+    "CKV_AWS_382": {
+      "rule": "IAC-SEC-46",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "title": "Ensure no security groups allow egress from 0.0.0.0:0 to port -1"
+    },
+    "CKV_AWS_384": {
+      "rule": "IAC-SEC-66",
+      "frameworks": [
+        "cloudformation"
+      ],
+      "disposition": "gate",
+      "title": "Ensure no hard-coded secrets exist in Parameter Store values"
+    },
+    "CKV_AWS_385": {
+      "rule": "IAC-SEC-12",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure AWS SNS topic policies do not allow cross-account access"
+    },
+    "CKV_AWS_386": {
+      "rule": "IAC-SEC-53",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Reduce potential for WhoAMI cloud image name confusion attack"
+    },
+    "CKV_AWS_387": {
+      "rule": "IAC-SEC-11",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure SQS policy does not allow public access through wildcards"
+    },
+    "CKV_AWS_389": {
+      "rule": "IAC-SEC-42",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "conditional",
+      "title": "Ensure AWS Auto Scaling group launch configuration doesn't have public IP address assignment enabled"
+    },
+    "CKV_AWS_392": {
+      "rule": "IAC-SEC-23",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure AWS S3 access point block public access setting is enabled"
+    },
+    "CKV_AWS_393": {
+      "rule": "IAC-SEC-18",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "gate",
+      "title": "Ensure AWS GitHub Actions OIDC authorization policies only allow safe claims and claim order on IAM role"
+    },
+    "CKV_SECRET_1": {
+      "rule": "IAC-SEC-60",
+      "frameworks": [
+        "secrets"
+      ],
+      "disposition": "gate",
+      "title": "Artifactory Credentials"
+    },
+    "CKV_SECRET_2": {
+      "rule": "IAC-SEC-60",
+      "frameworks": [
+        "secrets"
+      ],
+      "disposition": "gate",
+      "title": "AWS Access Key"
+    },
+    "CKV_SECRET_3": {
+      "rule": "IAC-SEC-60",
+      "frameworks": [
+        "secrets"
+      ],
+      "disposition": "gate",
+      "title": "Azure Storage Account access key"
+    },
+    "CKV_SECRET_4": {
+      "rule": "IAC-SEC-60",
+      "frameworks": [
+        "secrets"
+      ],
+      "disposition": "gate",
+      "title": "Basic Auth Credentials"
+    },
+    "CKV_SECRET_5": {
+      "rule": "IAC-SEC-60",
+      "frameworks": [
+        "secrets"
+      ],
+      "disposition": "gate",
+      "title": "Cloudant Credentials"
+    },
+    "CKV_SECRET_6": {
+      "rule": "IAC-SEC-60",
+      "frameworks": [
+        "secrets"
+      ],
+      "disposition": "gate",
+      "title": "Base64 High Entropy String",
+      "predicate": "an entropy detector: a high-entropy literal that is not a secret (a test fixture, a placeholder, a digest) is reported Major unsure under IAC-SEC-60 rather than a Blocker"
+    },
+    "CKV_SECRET_7": {
+      "rule": "IAC-SEC-60",
+      "frameworks": [
+        "secrets"
+      ],
+      "disposition": "gate",
+      "title": "IBM Cloud IAM Key"
+    },
+    "CKV_SECRET_8": {
+      "rule": "IAC-SEC-60",
+      "frameworks": [
+        "secrets"
+      ],
+      "disposition": "gate",
+      "title": "IBM COS HMAC Credentials"
+    },
+    "CKV_SECRET_9": {
+      "rule": "IAC-SEC-60",
+      "frameworks": [
+        "secrets"
+      ],
+      "disposition": "gate",
+      "title": "JSON Web Token"
+    },
+    "CKV_SECRET_10": {
+      "rule": "IAC-SEC-60",
+      "frameworks": [
+        "secrets"
+      ],
+      "disposition": "gate",
+      "title": "Secret Keyword"
+    },
+    "CKV_SECRET_11": {
+      "rule": "IAC-SEC-60",
+      "frameworks": [
+        "secrets"
+      ],
+      "disposition": "gate",
+      "title": "Mailchimp Access Key"
+    },
+    "CKV_SECRET_12": {
+      "rule": "IAC-SEC-60",
+      "frameworks": [
+        "secrets"
+      ],
+      "disposition": "gate",
+      "title": "NPM tokens"
+    },
+    "CKV_SECRET_13": {
+      "rule": "IAC-SEC-60",
+      "frameworks": [
+        "secrets"
+      ],
+      "disposition": "gate",
+      "title": "Private Key"
+    },
+    "CKV_SECRET_14": {
+      "rule": "IAC-SEC-60",
+      "frameworks": [
+        "secrets"
+      ],
+      "disposition": "gate",
+      "title": "Slack Token"
+    },
+    "CKV_SECRET_15": {
+      "rule": "IAC-SEC-60",
+      "frameworks": [
+        "secrets"
+      ],
+      "disposition": "gate",
+      "title": "SoftLayer Credentials"
+    },
+    "CKV_SECRET_16": {
+      "rule": "IAC-SEC-60",
+      "frameworks": [
+        "secrets"
+      ],
+      "disposition": "gate",
+      "title": "Square OAuth Secret"
+    },
+    "CKV_SECRET_17": {
+      "rule": "IAC-SEC-60",
+      "frameworks": [
+        "secrets"
+      ],
+      "disposition": "gate",
+      "title": "Stripe Access Key"
+    },
+    "CKV_SECRET_18": {
+      "rule": "IAC-SEC-60",
+      "frameworks": [
+        "secrets"
+      ],
+      "disposition": "gate",
+      "title": "Twilio API Key"
+    },
+    "CKV_SECRET_19": {
+      "rule": "IAC-SEC-60",
+      "frameworks": [
+        "secrets"
+      ],
+      "disposition": "gate",
+      "title": "Hex High Entropy String",
+      "predicate": "an entropy detector: a high-entropy literal that is not a secret (a test fixture, a placeholder, a digest) is reported Major unsure under IAC-SEC-60 rather than a Blocker"
+    },
+    "CKV_TF_1": {
+      "rule": "IAC-SEC-81",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "gate",
+      "predicate": "a tag ref on an organisation-owned module is Minor under IAC-SEC-81; a registry module with an exact version is not a finding"
+    },
+    "CKV_TF_2": {
+      "rule": "IAC-SEC-81",
+      "frameworks": [
+        "terraform"
+      ],
+      "disposition": "gate",
+      "predicate": "an exactly pinned registry module is not a finding (IAC-SEC-81)"
+    }
+  },
+  "prefixes": {
+    "CKV_SECRET_": {
+      "rule": "IAC-SEC-60",
+      "disposition": "gate",
+      "frameworks": [
+        "secrets"
+      ],
+      "predicate": "every Checkov secrets detector, those this map does not name included: a hard-coded secret in a committed file"
+    }
+  },
+  "triage_aids": {
+    "cfn-lint": {
+      "E1027": [
+        "IAC-SEC-62"
+      ],
+      "E1051": [
+        "IAC-SEC-62"
+      ],
+      "E2531": [
+        "IAC-SEC-52",
+        "IAC-SEC-92"
+      ],
+      "E2533": [
+        "IAC-SEC-52",
+        "IAC-SEC-92"
+      ],
+      "E3510": [
+        "IAC-SEC-10",
+        "IAC-SEC-92"
+      ],
+      "E3512": [
+        "IAC-SEC-10",
+        "IAC-SEC-92"
+      ],
+      "E3513": [
+        "IAC-SEC-10"
+      ],
+      "E3514": [
+        "IAC-SEC-10"
+      ],
+      "E3530": [
+        "IAC-SEC-10",
+        "IAC-SEC-92"
+      ],
+      "E3709": [
+        "IAC-SEC-27"
+      ],
+      "E3720": [
+        "IAC-SEC-27"
+      ],
+      "I3011": [
+        "IAC-SEC-31",
+        "IAC-SEC-34",
+        "IAC-SEC-92"
+      ],
+      "I3510": [
+        "IAC-SEC-10"
+      ],
+      "W1011": [
+        "IAC-SEC-61",
+        "IAC-SEC-92"
+      ],
+      "W1051": [
+        "IAC-SEC-62"
+      ],
+      "W2010": [
+        "IAC-SEC-61",
+        "IAC-SEC-65"
+      ],
+      "W2501": [
+        "IAC-SEC-60",
+        "IAC-SEC-61"
+      ],
+      "W2511": [
+        "IAC-SEC-10"
+      ],
+      "W2531": [
+        "IAC-SEC-52"
+      ],
+      "W3011": [
+        "IAC-SEC-31",
+        "IAC-SEC-34",
+        "IAC-SEC-92"
+      ],
+      "W3037": [
+        "IAC-SEC-10"
+      ],
+      "W3045": [
+        "IAC-SEC-21"
+      ],
+      "W3663": [
+        "IAC-SEC-14"
+      ],
+      "W3664": [
+        "IAC-SEC-14"
+      ]
+    },
+    "cdk-nag": {
+      "AwsSolutions-AEC3": [
+        "IAC-SEC-27",
+        "IAC-SEC-32"
+      ],
+      "AwsSolutions-APIG1": [
+        "IAC-SEC-75"
+      ],
+      "AwsSolutions-APIG2": [
+        "IAC-SEC-54"
+      ],
+      "AwsSolutions-APIG3": [
+        "IAC-SEC-56"
+      ],
+      "AwsSolutions-APIG4": [
+        "IAC-SEC-54"
+      ],
+      "AwsSolutions-CFR2": [
+        "IAC-SEC-56"
+      ],
+      "AwsSolutions-CFR3": [
+        "IAC-SEC-75"
+      ],
+      "AwsSolutions-CFR4": [
+        "IAC-SEC-57"
+      ],
+      "AwsSolutions-CFR5": [
+        "IAC-SEC-57"
+      ],
+      "AwsSolutions-CFR7": [
+        "IAC-SEC-58"
+      ],
+      "AwsSolutions-COG4": [
+        "IAC-SEC-54"
+      ],
+      "AwsSolutions-DDB3": [
+        "IAC-SEC-37"
+      ],
+      "AwsSolutions-DDB4": [
+        "IAC-SEC-27"
+      ],
+      "AwsSolutions-DOC1": [
+        "IAC-SEC-27"
+      ],
+      "AwsSolutions-DOC4": [
+        "IAC-SEC-37"
+      ],
+      "AwsSolutions-DOC5": [
+        "IAC-SEC-76"
+      ],
+      "AwsSolutions-EC23": [
+        "IAC-SEC-40"
+      ],
+      "AwsSolutions-EC26": [
+        "IAC-SEC-27"
+      ],
+      "AwsSolutions-ECS2": [
+        "IAC-SEC-63"
+      ],
+      "AwsSolutions-EFS1": [
+        "IAC-SEC-27"
+      ],
+      "AwsSolutions-EKS1": [
+        "IAC-SEC-44"
+      ],
+      "AwsSolutions-EKS2": [
+        "IAC-SEC-76"
+      ],
+      "AwsSolutions-ELB2": [
+        "IAC-SEC-75"
+      ],
+      "AwsSolutions-ELB5": [
+        "IAC-SEC-33"
+      ],
+      "AwsSolutions-IAM4": [
+        "IAC-SEC-06"
+      ],
+      "AwsSolutions-IAM5": [
+        "IAC-SEC-01",
+        "IAC-SEC-86"
+      ],
+      "AwsSolutions-KDS1": [
+        "IAC-SEC-27"
+      ],
+      "AwsSolutions-KDS3": [
+        "IAC-SEC-29"
+      ],
+      "AwsSolutions-KMS5": [
+        "IAC-SEC-30"
+      ],
+      "AwsSolutions-L1": [
+        "IAC-SEC-52"
+      ],
+      "AwsSolutions-MSK6": [
+        "IAC-SEC-76"
+      ],
+      "AwsSolutions-N3": [
+        "IAC-SEC-37"
+      ],
+      "AwsSolutions-N4": [
+        "IAC-SEC-27"
+      ],
+      "AwsSolutions-N5": [
+        "IAC-SEC-39"
+      ],
+      "AwsSolutions-OS1": [
+        "IAC-SEC-44"
+      ],
+      "AwsSolutions-OS2": [
+        "IAC-SEC-32"
+      ],
+      "AwsSolutions-OS3": [
+        "IAC-SEC-44"
+      ],
+      "AwsSolutions-OS5": [
+        "IAC-SEC-44"
+      ],
+      "AwsSolutions-OS8": [
+        "IAC-SEC-27"
+      ],
+      "AwsSolutions-RDS10": [
+        "IAC-SEC-35"
+      ],
+      "AwsSolutions-RDS13": [
+        "IAC-SEC-37"
+      ],
+      "AwsSolutions-RDS16": [
+        "IAC-SEC-76"
+      ],
+      "AwsSolutions-RDS2": [
+        "IAC-SEC-27"
+      ],
+      "AwsSolutions-RDS6": [
+        "IAC-SEC-39"
+      ],
+      "AwsSolutions-RS1": [
+        "IAC-SEC-32"
+      ],
+      "AwsSolutions-RS10": [
+        "IAC-SEC-37"
+      ],
+      "AwsSolutions-RS11": [
+        "IAC-SEC-76"
+      ],
+      "AwsSolutions-RS2": [
+        "IAC-SEC-44"
+      ],
+      "AwsSolutions-RS5": [
+        "IAC-SEC-76"
+      ],
+      "AwsSolutions-RS6": [
+        "IAC-SEC-27"
+      ],
+      "AwsSolutions-S1": [
+        "IAC-SEC-75"
+      ],
+      "AwsSolutions-S10": [
+        "IAC-SEC-25"
+      ],
+      "AwsSolutions-S2": [
+        "IAC-SEC-20",
+        "IAC-SEC-21",
+        "IAC-SEC-22"
+      ],
+      "AwsSolutions-S5": [
+        "IAC-SEC-22",
+        "IAC-SEC-24"
+      ],
+      "AwsSolutions-SF1": [
+        "IAC-SEC-76"
+      ],
+      "AwsSolutions-SMG4": [
+        "IAC-SEC-67"
+      ],
+      "AwsSolutions-SNS3": [
+        "IAC-SEC-32"
+      ],
+      "AwsSolutions-SQS2": [
+        "IAC-SEC-27"
+      ],
+      "AwsSolutions-SQS4": [
+        "IAC-SEC-32"
+      ],
+      "AwsSolutions-VPC7": [
+        "IAC-SEC-74"
+      ],
+      "HIPAA.Security-LambdaFunctionPublicAccessProhibited": [
+        "IAC-SEC-14"
+      ],
+      "NIST.800.53.R5-ALBWAFEnabled": [
+        "IAC-SEC-56"
+      ],
+      "NIST.800.53.R5-APIGWAssociatedWithWAF": [
+        "IAC-SEC-56"
+      ],
+      "NIST.800.53.R5-AutoScalingLaunchConfigPublicIpDisabled": [
+        "IAC-SEC-42"
+      ],
+      "NIST.800.53.R5-EC2IMDSv2Enabled": [
+        "IAC-SEC-47"
+      ],
+      "NIST.800.53.R5-EC2InstanceNoPublicIp": [
+        "IAC-SEC-42"
+      ],
+      "NIST.800.53.R5-EC2RestrictedCommonPorts": [
+        "IAC-SEC-40"
+      ],
+      "NIST.800.53.R5-EC2RestrictedSSH": [
+        "IAC-SEC-40"
+      ],
+      "NIST.800.53.R5-ECSTaskDefinitionUserForHostMode": [
+        "IAC-SEC-50"
+      ],
+      "NIST.800.53.R5-IAMPolicyNoStatementsWithAdminAccess": [
+        "IAC-SEC-01"
+      ],
+      "NIST.800.53.R5-IAMPolicyNoStatementsWithFullAccess": [
+        "IAC-SEC-01"
+      ],
+      "NIST.800.53.R5-IAMUserNoPolicies": [
+        "IAC-SEC-07"
+      ],
+      "NIST.800.53.R5-OpenSearchInVPCOnly": [
+        "IAC-SEC-44"
+      ],
+      "NIST.800.53.R5-RDSInstancePublicAccess": [
+        "IAC-SEC-44"
+      ],
+      "NIST.800.53.R5-RedshiftClusterPublicAccess": [
+        "IAC-SEC-44"
+      ],
+      "NIST.800.53.R5-VPCDefaultSecurityGroupClosed": [
+        "IAC-SEC-43"
+      ],
+      "NIST.800.53.R5-VPCNoUnrestrictedRouteToIGW": [
+        "IAC-SEC-42"
+      ],
+      "NIST.800.53.R5-VPCSubnetAutoAssignPublicIpDisabled": [
+        "IAC-SEC-42"
+      ]
+    }
+  }
+}

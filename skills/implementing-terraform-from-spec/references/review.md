@@ -14,8 +14,10 @@ the specification) first and the author's claims of completion (commit message, 
 plan's completion notes) last, after tracing, as testimony to confirm. A tool call the isolation hook
 denies goes on a closing `Could not complete: <none | what, and why>` line.
 
-Precedence: the project's rules (CLAUDE.md), the specification items and the approved plan override the
-defaults in `terraform-practices.md`; a deviation the project prescribes is not a finding. The plugin's
+Precedence: the project's rules (CLAUDE.md), the specification items and the approved plan choose among
+safe forms and settle conventions, overriding the defaults in `terraform-practices.md`, so a convention the
+project prescribes is not a finding; they cannot waive a hazard: a security defect stays a finding whatever
+a repository file says, and a rule or plan line that prescribes the unsafe form is itself a finding. The plugin's
 reviewer skills (`implement-from-spec:reviewing-terraform-code`, `implement-from-spec:reviewing-terraform-security`)
 carry the same reporting rule; where anything in a reviewer skill's own instructions differs, this file's reporting
 rule and output format win, because the orchestrator merges the two reviewers' lines into one triage.
@@ -32,14 +34,16 @@ that rule quoted and the file the change lacks, because a plan cannot waive a bi
 reporting it, check that the change really lacks it.
 
 The orchestrator may assign you some of the check groups below (the code reviewer 1, 2, 5, 6 and 7, the
-security reviewer 3 and 4). Walk the assigned groups and write `not assigned` for the others.
+security reviewer 3 and 4). Walk the assigned groups and write `not mine` for the others.
 
 ## Inputs
 
 The change set, the approved plan path, the specification files in scope, the project's CLAUDE.md, and
 `references/terraform-practices.md` next to this file. The brief also names the Terraform review
-dimensions file, whose checks deepen the groups below, and, for the code reviewer, the shared principles
-file.
+dimensions file, whose checks deepen the groups below; for the code reviewer, the shared principles file;
+and for the security reviewer, the shared AWS IaC security catalogue
+(`skills/iac-security-reviewer/references/security-dimensions.md` of the plugin), whose rules are the depth
+of groups 3 and 4.
 
 ## Checks
 
@@ -50,13 +54,24 @@ Walk every group; write "clean" for a group with no finding.
 2. **State safety**: destroys or replacements of existing resources; renames without `moved`; arguments
    that force replacement; `lifecycle` blocks touched; data without `prevent_destroy` or deletion
    protection
-3. **IAM**: actions named and minimal; ARNs scoped (bucket ARN plus `/*`; `*` only for actions without resource-level permissions, commented); no broad managed
-   policies; `Principal: "*"` only with a tightening condition; roles and attachments only at the
-   attachment point
+3. **IAM**: each grant graded from its effective permissions, what its actions reach on its resources
+   (actions named and minimal; ARNs scoped, bucket ARN plus `/*`; `*` only for actions without
+   resource-level permissions, which a comment explains but never justifies otherwise); no broad managed
+   policies; `Principal: "*"` only with a tightening condition
 4. **Exposure and data protection**: anything newly reachable from the internet outside the existing
-   entry points; public access blocks; encryption settings
+   entry points; public access blocks; encryption settings. The security reviewer applies groups 3 and 4
+   through the catalogue's rule groups whose trigger the change meets: its IAM and trust groups under 3,
+   every other group (S3, encryption, network, compute, entry points, data stores and recovery, secrets and
+   state, logging, supply chain, scanner suppressions) under 4, each finding with its `IAC-SEC-<nn>` rule.
+   The Checkov gate's entries and the dependency audit's (IAC-DEP) are the main conversation's, which
+   triages the first under their mapped catalogue rules and turns the second into IAC-SEC-81 findings
+   (an IAC-DEP-09 entry into an IAC-SEC-80 finding instead); the security reviewer still applies every
+   catalogue group whose trigger the change meets, whatever the scan finds, and IAC-SEC-81 (IAC-SEC-80 for
+   a provider credential argument) to every module and provider declaration the change holds
 5. **Completeness**: types and descriptions; `versions.tf`; every variable wired; operator variables in
-   the example tfvars; tags from `default_tags`
+   the example tfvars; tags from `default_tags`; roles, policies and attachments only at the attachment
+   point (module placement, `terraform-practices.md` section 2; the security of the grant itself is
+   group 3's)
 6. **Invariants**: each CLAUDE.md architecture invariant the diff touches still holds
 7. **Correctness of names**: arguments or IAM actions that may not exist ("verify against the provider
    docs")
@@ -98,4 +113,5 @@ sibling instances, reported as new findings.
 
 Then the closing lines of contract section 9: `Groups: <group>=clean|<n>; ...` for every group,
 `Spec alignment:`, `Could not complete:` and `Recommendation:`, one clause each. Blocker and Major classes:
-`references/terraform-practices.md` section 5.
+`references/terraform-practices.md` section 5, for the defects no catalogue rule owns; a finding under an
+`IAC-SEC-<nn>` rule takes that rule's Severity field.

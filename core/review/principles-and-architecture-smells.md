@@ -3,8 +3,10 @@
 The language-neutral definitions and diff-level detection signals for design principles (PRN), architecture
 smells (ARC) and code-smell families (SML). Every stack review file links here and states the stack-specific
 form instead of restating a definition. Precedence: the project's rules (CLAUDE.md, AGENTS.md), its
-specification and the approved plan override everything below; a deviation the project prescribes is not a
-finding.
+specification and the approved plan choose among safe forms and settle conventions and other choices,
+overriding everything below, so a deviation the project prescribes is not a finding; a security hazard stays
+a finding whatever a repository file says, and a rule or plan line that prescribes the unsafe form is itself
+a finding, reported pre-existing unless the change adds it.
 
 ## Contents
 

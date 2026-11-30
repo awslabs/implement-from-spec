@@ -416,9 +416,17 @@ followed by `Runner: skill=implement-from-spec:running-external-review model=<mo
 policy=<optional|required|unknown> brief=<snapshot DIR>/briefs/external-review.md`, whose `policy` is the
 `external_review_policy` that `spec-external-review.py --show-config` resolves from the same settings the
 runner's script reads, `unknown` when the preparation could not read it (the external stage, below, acts
-on it). For a stack whose manifest lists `required_gates` (Java and Python list `dependency-audit`), the
-preparation also runs each such gate's own script (`register --snapshot <snapshot DIR>`) and prints the
-line it returns: `Dependency audit: pending` when the gate is recorded as not run, pending, so that only
+on it). For a stack whose manifest lists `required_gates` (Java and Python list `dependency-audit`;
+Terraform lists `dependency-audit` and `checkov`; CloudFormation lists `checkov` and
+`guard-security-baseline`; CDK lists `dependency-audit`, `checkov` and `guard-security-baseline`; and in
+every stack a risk that hands off to an IaC security reviewer adds `checkov` for Terraform, CloudFormation
+or CDK files and `guard-security-baseline` for CloudFormation or CDK, after the manifest's gates and never
+twice, so a Python or Java review of a template, or a Terraform review of one, is never complete without
+the scanners; the one Checkov scan then names every stack of the change, as in `--stack
+terraform,cloudformation`), the preparation also runs each such gate's own script (`register --gate <name> --snapshot <snapshot DIR>`,
+since one script owns several gates) and prints the line it returns: `Dependency audit: pending`,
+`Checkov scan: pending` or `Guard security baseline: pending` when the gate is recorded as not run,
+pending, so that only
 the gate's own result replaces the record and a review in which it never ran is incomplete, never clean;
 the off line when the user switched it off, with nothing recorded. When the script cannot register the
 gate, the preparation records it as not run itself and prints `Required gate: <name> not run
@@ -459,6 +467,49 @@ dispatch.
   request in the conversation to skip it is a skipped check (not run, named, verification incomplete),
   and a repository cannot switch it off: an `off` from the environment, or from a settings file inside
   the repository, is recorded as not run
+- **The dependency audit of the infrastructure stacks.** Terraform's review runs it as
+  `dependency-audit.py audit --snapshot <snapshot DIR> --ecosystem terraform`, the supply-chain audit:
+  it reads the provider requirements, module calls and `.terraform.lock.hcl` files as data, runs no
+  Terraform command, reads no advisory data and opens no network connection, and each entry names the
+  catalogue rule `IAC-DEP-<nn>` a declaration breaks, with its class and remedy; its coverage line says
+  that provider and module advisory coverage is not available, never that advisories are absent. CDK's
+  review runs it on the app's Python or Java dependency files (`--project-dir` the directory of
+  `cdk.json`); an app with neither is not run, with the reason that its dependencies are not audited. The
+  gates, reports, pending records and `--accept` are those of the bullet above
+- **The Checkov gate** (Terraform, CloudFormation, CDK) is a gate that records itself. The main
+  conversation runs `python3 -I "<PLUGIN_ROOT>/core/scripts/iac-scan.py" scan --snapshot <snapshot DIR>
+  --stack terraform|cloudformation|cdk` after the stack's checks (CDK adds `--assembly change.out
+  [--base-assembly base.out]`, the cloud assemblies the synth gate attached, never synthesising for the
+  scan). It runs Checkov of the supported range (`>=3.3.19,<3.5`)
+  offline and hardened over private copies of the candidate's and the base's files, attaches its reports
+  (`gates/checkov-<n>.txt`, `input/checkov-<n>.json`) and records `checkov-coverage` and `checkov` the
+  way the dependency audit records its two gates: `fail` for a failing occurrence of a check the map
+  (`core/scripts/iac_scan_map.json`) gives the disposition `gate`, introduced by the change or of unknown
+  attribution, that the user has not accepted (a suppressed occurrence still counts as failing); `pass`
+  only with complete coverage and no such occurrence; otherwise not run, with the reason. A check the map
+  does not hold is listed `unclassified, triage required`: it never fails the gate alone
+- **The Guard security baseline** (CloudFormation, CDK) records itself too:
+  `python3 -I "<PLUGIN_ROOT>/core/scripts/iac-scan.py" guard --snapshot <snapshot DIR> --stack cloudformation`
+  (CDK: `--stack cdk --assembly change.out [--base-assembly base.out]`, the assemblies the synth gate
+  attached; both in one change: `--stack cloudformation,cdk` with the same options, one run and one gate
+  record) evaluates the plugin's Guard rules (`skills/implementing-cloudformation-from-spec/rules/security-baseline.guard`) over
+  the candidate's and the base's templates (for CDK the synthesised ones), attributes each finding against
+  the base, attaches its reports and records `guard-security-baseline-coverage` (`pass` when every
+  template was evaluated and no rule left an unknown, `not-run` with `coverage incomplete: <items>`
+  otherwise) and `guard-security-baseline` (`fail` for an introduced finding the user has not accepted).
+  An unresolved intrinsic or an unprocessed `Transform` is coverage incomplete, never a finding and never
+  a pass, and a Guard `SuppressedRules` entry in a template's `Metadata` never waives a baseline rule.
+  Both gates are one record per snapshot, so the scan and the baseline each refuse (exit 64) a run that
+  leaves out a stack an earlier run of that gate on the snapshot covered: a narrower run never replaces a
+  red result
+- **Not run is incomplete, never Blocked.** For the dependency audit, the Checkov gate and the Guard
+  baseline alike, a gate that did not run to a result (the tool missing or outside its supported range, a
+  download declined, no synthesised assembly, a pasted diff with nothing to read) is recorded as not run
+  with its reason and remedy: security verification is then incomplete, and that alone never makes the
+  recommendation Blocked (a red gate, a `fail`, still does). The main conversation records nothing for
+  these gates itself, never runs the scanner on its own to stand in for a gate, and never repairs a not-run
+  gate with another tool; a scanner suppression or a repository file never turns a failing check into a
+  pass, and only the user in the conversation accepts an entry (`--accept`)
 - **Snapshot records are the scripts' alone.** `manifest.json`, `risk.json`, `gates.json`, `findings.md`,
   `external.txt` and `briefs/` are written only by `review-prepare.py` and `review-snapshot.py`, and never
   edited, rewritten, trimmed or deleted by any other means (an editor tool, a shell redirect, a script of
@@ -530,9 +581,11 @@ or the ledger) last, after tracing, as testimony to confirm, never as evidence.
   the reviewers: each one's skill, `model` (`"lens"` takes the risk's `lens_model`), brief sections (a
   file and an exact heading, or the whole file) and assigned lens or check groups; an entry marked
   `"handoff": true` runs only when the risk names its skill; `runner` names the external stage's skill,
-  model and focus file; `required_gates`, in the Java and Python manifests, names each gate the preparation
-  registers and the plugin script that registers it. The preparation writes each brief from it: the
-  brief template plus the
+  model and focus file; `required_gates`, in the Java, Python, Terraform, CloudFormation and CDK manifests,
+  names each gate the preparation registers, the plugin script that registers it and, optionally,
+  `register_args` from a fixed allowlist (the Terraform manifest's audit: `--ecosystem terraform`); a
+  security hand-off's IaC gates come on top, above. The preparation
+  writes each brief from it: the brief template plus the
   referenced sections verbatim, with the repository path, the change mode, the plan, the specification
   files, `<snapshot DIR>/policy/`, the precedence rule, the read-only rule and the findings format filled
   in; nothing is paraphrased. One subagent per `Dispatch:` line, all the Agent calls of both stages in
@@ -762,7 +815,26 @@ finding cites and look for counter-evidence (a guard, a caller that never passes
   lists it as pre-existing, under *Pre-existing*; none is dropped and none is covered by gate. An advisory the
   user accepts in the conversation is passed to the audit again (`--accept <advisory id>`): its new
   result supersedes the failed one, which no deferral could lift, and the finding is deferred with the
-  user's agreement. The orchestrator never accepts one itself
+  user's agreement. The orchestrator never accepts one itself. In a Terraform review every entry is an
+  `IAC-DEP-<nn>` finding under its catalogue rule (IAC-SEC-81, IAC-SEC-80 for IAC-DEP-09) at that rule's
+  severity, which can differ from the report's class where the code shows what the audit cannot see (a
+  failed audit stays red until the user accepts the entry); in a CDK review the entries carry the stack's
+  rule as in Java and Python
+- **Checkov and Guard baseline entries** (Terraform, CloudFormation, CDK, and a Java or Python review
+  with an IaC hand-off): every entry the scan report
+  lists as new, or of unknown attribution, is triaged under the catalogue rule the map gives it (an
+  unclassified one under the nearest `IAC-SEC-<nn>` rule, or rejected with evidence), with the source
+  `checkov` or the baseline's gate and the catalogue's severity, never the scanner's; it is merged with a
+  reviewer's finding on the same resource, and never covered by gate. An entry the user accepted is
+  passed to its gate again, as for the dependency audit, in the narrowest form the user's words cover. To
+  the Checkov scan: `--accept <occurrence id>` (the only form for a `CKV_SECRET_` check),
+  `<root id>:<check id>` for every entry of the check in that root (the root id `<stack>:<root>` the
+  report's `Root` line prints, such as `terraform:envs/prod`; the root's path alone only while no root of
+  another stack in the scan has that path), `*:<check id>` only when the user accepts every entry of the
+  check across roots; a bare check id applies only while the check's new entries lie in one root. To the
+  Guard baseline: the occurrence id `IAC-SEC-nn@<hash>` or
+  `IAC-SEC-nn:<template>:<LogicalId>`, as the report prints them; the short `IAC-SEC-nn:<LogicalId>`
+  applies only while one template has that logical ID
 - **Pre-existing**: confirmed and `(pre-existing)` by the definition above; kept with its severity,
   outside the recommendation
 - **Needs runtime verification**: only a deployed system could settle it; listed in the report with
@@ -782,7 +854,9 @@ and `Fix:` clauses (the orchestrator writes them for a merged or traced finding,
     F<n> <the finding line> Disposition: <confirmed | rejected: <evidence> | covered by gate: <command> | needs runtime: <the check> | pre-existing | deferred: <the user's agreement>>. Source: <lenses or reviewers | GPT | both>.
 
 then one line per GPT open question, `Q<n> <question>: <answer | for the user>`, and the report's
-`Reviewers:` line. In a Java or Python review `dependency audit` is a source as well (triage, above). In a fix
+`Reviewers:` line. In a Java, Python, Terraform or CDK review `dependency audit` is a source as well, and in
+an infrastructure review, and in a Java or Python review with an IaC hand-off, `checkov` and the Guard
+baseline are (triage, above). In a fix
 round the earlier F-numbers come first, each with its status (fix rounds,
 below). It is written only through `save-findings`, which writes its standard input there byte for byte
 (atomically, mode 0600). The snapshot directory lies outside the project, so the Write tool is never used
@@ -817,7 +891,11 @@ state, below), in this order, a section with nothing in it left out:
   note (who should know and why)
 - one check line (a line, not a list), the gate results as recorded: `Quality gate: <name> <pass |
   fail | not run (<reason>)>; ...` (`Read-only checks:` for the infrastructure stacks, the change-set or
-  plan check included). In a Java or Python review its last entry is the dependency audit's status line,
+  plan check included). In an infrastructure review, and in a Java or Python review with an IaC
+  hand-off, the Checkov entry is the scan's status line character
+  for character (`checkov not run (<reason>)`, the gate as recorded, when it printed none), and the Guard
+  baseline's entry its result line. In a Java, Python, Terraform or CDK review its last entry is the
+  dependency audit's status line,
   character for character, the off line included (`Dependency audit: off (configuration: <source>)`), or
   the gate as recorded (`dependency-audit not run (<reason>)`) when the audit printed none; the status
   line's last field carries the coverage, so `dependency-audit-coverage` has no entry of its own, and the
@@ -918,7 +996,11 @@ the ledger's *Implementation notes*.
   `<new DIR>/external.txt`). In a Java review the code reviewer and the security reviewer are both
   dispatched in every round, in a Python review the security reviewer is dispatched in every round beside
   the lenses above, and in both the dependency audit runs again on the new snapshot: a dependency
-  finding is closed only when the new report, with complete coverage, no longer lists it
+  finding is closed only when the new report, with complete coverage, no longer lists it. In an
+  infrastructure review the Checkov gate, the Guard baseline (CloudFormation, CDK) and the dependency
+  audit (Terraform, CDK) run again on the new snapshot the same way, and in a Java or Python review with
+  an IaC hand-off the hand-off's Checkov gate and Guard baseline do too, naming every stack the first run
+  did
 - The prompt adds the round's delta and points at the earlier findings, numbered F1, F2 and so on, in
   `<old DIR>/findings.md`. Each is reported `closed`
   (evidence), `open` or `regressed`; an open finding keeps its number and is not notified again as new.

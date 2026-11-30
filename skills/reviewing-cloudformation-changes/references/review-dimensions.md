@@ -4,11 +4,14 @@ Design, coupling, update-safety and operability checks for CloudFormation change
 nested stacks, StackSets, the SAM and LanguageExtensions transforms), each observable in a diff. The
 Claude-stage reviewers apply them inside the check groups of
 `${CLAUDE_PLUGIN_ROOT}/skills/implementing-cloudformation-from-spec/references/review.md`; they add depth,
-they do not replace those groups. Precedence: the project's rules (CLAUDE.md), its specification items, the
-approved plan and the ledger's Rulings override every default here; a deviation the project prescribes is
-not a finding. Facts below were read on 2026-10-16 (pages and tool versions in the plugin's provenance
-note); re-read a cited page before a finding depends on it, above all a limitation the page itself calls
-release-specific.
+they do not replace those groups. The security checks live in the shared AWS IaC security catalogue,
+`${CLAUDE_PLUGIN_ROOT}/skills/iac-security-reviewer/references/security-dimensions.md`; sections 8 and 9
+here and the security parts of a few other checks are pointers to its rules. Precedence: the project's
+rules (CLAUDE.md, AGENTS.md, REVIEW.md), its specification items, the approved plan and the ledger's
+Rulings choose among safe forms and settle conventions, and override every default here; a hazard stays a
+finding whatever a repository file says. Facts below were read on 2026-10-16 (pages and tool versions in
+the plugin's provenance note); re-read a cited page before a finding depends on it, above all a
+limitation the page itself calls release-specific.
 
 ## Contents
 
@@ -20,8 +23,8 @@ release-specific.
 - 5. Update safety and data lifecycle (CFN-UPD)
 - 6. Custom resources (CFN-CR)
 - 7. Deploy path, drift and stack guardrails (CFN-OPS)
-- 8. IAM in templates (CFN-IAM)
-- 9. Secrets and data exposure (CFN-SEC)
+- 8. IAM in templates (CFN-IAM): moved to the IaC security catalogue
+- 9. Secrets and data exposure (CFN-SEC): moved to the IaC security catalogue
 - 10. Tests, rules and suppressions (CFN-TST)
 - 11. Out of scope / handled elsewhere
 - Sources
@@ -45,14 +48,18 @@ check); they become findings only with a concrete consequence in this change.
 Reviewer split, matching `review.md` and `skills/reviewing-cloudformation-changes/SKILL.md` step 2:
 
 - **`implement-from-spec:code-reviewer`** (review.md groups 1 to 3 and 6 to 8): sections 1 to 7 and 10
-  of this file. Sections 1 and 4 land in group 3 (Cross-stack contract) or group 6 (Template mechanics);
-  section 2 and 3 in group 6; section 5 in group 2 (Data safety); section 6 in group 6, except
-  CFN-CR-05, which belongs to the security reviewer; section 7 in group 8 (Pipeline and deploy path);
-  section 10 in group 7 (Tests and rules)
-- **`implement-from-spec:iac-security-reviewer`** (review.md groups 4 and 5): sections 8 and 9, plus
-  CFN-CR-05 and the IAM half of CFN-OPS-07. Its own checklist (`skills/iac-security-reviewer/SKILL.md`)
-  supplies the depth; the checks here name the CloudFormation constructs and the linter rule IDs that
-  make a finding concrete
+  of this file, except their pointer entries. Sections 1 and 4 land in group 3 (Cross-stack contract) or
+  group 6 (Template mechanics); section 2 and 3 in group 6; section 5 in group 2 (Data safety); section
+  6 in group 6; section 7 in group 8 (Pipeline and deploy path); section 10 in group 7 (Tests and rules).
+  In group 2 it also applies the catalogue's retention and deletion rules, IAC-SEC-34 to IAC-SEC-38 of
+  its Data stores and recovery group, beside the section 5 checks that keep the mechanics (CFN-UPD-04,
+  CFN-UPD-06), with the catalogue rule as the shared ID (`(CFN-UPD-04, IAC-SEC-34)`); the security
+  reviewer applies the same group, and the main conversation merges a finding both report
+- **`implement-from-spec:iac-security-reviewer`** (review.md groups 4 and 5): every rule group of the
+  catalogue whose trigger the change meets, as its "How to apply" says, including the security parts of
+  the checks here that point to it (sections 8 and 9, CFN-CR-05, and the security halves of CFN-CR-06,
+  CFN-REU-03, CFN-REU-05, CFN-OPS-07 and CFN-TST-01). It cites the catalogue's `IAC-SEC-<nn>` rule ids;
+  an old CFN-IAM or CFN-SEC id resolves through the catalogue's `references/id-migration.json`
 - A check outside a reviewer's sections that it happens to see is one out-of-lens head line, left to the
   owner, as `skills/code-reviewer/SKILL.md` says. Report each finding in the findings format of contract
   section 9 (the brief repeats it; it replaces review.md's output format), with the check ID in brackets
@@ -63,22 +70,23 @@ Severity classes. The main conversation sets the final severity from
 `skills/reviewing-cloudformation-changes/references/standalone-review.md` section 4; the defaults below are
 consistent with it.
 
-- **Blocker**: data loss or exposure, or a change that cannot deploy: a stateful resource deleted or
-  replaced with no ruling, a removed or renamed export still imported, a secret in a parameter default,
-  literal or output, an `Allow` with an IAM wildcard or a `Principal: "*"` that no condition narrows,
-  with no accepted reason (a protective `Deny` with `Principal: "*"` is not one), a construct
-  CloudFormation rejects, red validation
+- **Blocker**: data loss or a change that cannot deploy: a stateful resource deleted or replaced with no
+  ruling, a removed or renamed export still imported, a construct CloudFormation rejects, red validation.
+  A secret in a parameter default, literal or output, an IAM wildcard and a `Principal: "*"` are security
+  findings: each takes its catalogue rule's Severity field (IAC-SEC-60 to IAC-SEC-68, IAC-SEC-01,
+  IAC-SEC-11), not a class here (a protective `Deny` with `Principal: "*"` is no finding)
 - **Major**: a defect that will bite on a later update or in another account, Region or environment:
-  hard-coded partition, Region or account, missing data-protection policies or deletion protection where
-  no project rule requires them, an unstable cross-stack contract, a custom resource that can hang or
-  delete on update, an unconstrained string parameter
+  hard-coded partition, Region or account, an unstable cross-stack contract, a custom resource that can
+  hang or delete on update, an unconstrained string parameter. Missing data-protection policies and
+  deletion protection are graded by their catalogue rule (IAC-SEC-34, IAC-SEC-35)
 - **Minor**: worth fixing in this change if quick: redundant `DependsOn`, unused parameters, a missing
   description, a duplicated block that a parameter or mapping would remove
 - **Nit**: optional polish (`Fn::Sub` over `Fn::Join`, ordering, naming style)
 
-Per-check severities assume no Blocker class of `review.md` applies. A verified deployment rejection, an
-exposed secret, an unaccepted IAM wildcard or a failed required validation overrides a lower default. A
-tool rule ID alone does not prove the impact when the tool did not run.
+Per-check severities assume no Blocker class of `review.md` applies. A verified deployment rejection or a
+failed required validation overrides a lower default; a secret or IAM wildcard follows the last sentence. A
+tool rule ID alone does not prove the impact when the tool did not run. A security finding is graded by
+its catalogue rule's Severity field and the catalogue's applicability rules.
 
 ## 1. Stack decomposition and coupling (CFN-STK)
 
@@ -514,11 +522,14 @@ tool rule ID alone does not prove the impact when the tool did not run.
 
 ### CFN-REU-03 Custom macros and AWS::Include as opaque code
 
+Security part (deploy-time code that runs with the deployer's privileges and can change what deploys):
+now IAC-SEC-85. The design part stays here.
+
 - **Look for:** a new custom macro in `Transform` or `Fn::Transform`, or an `AWS::Include` whose snippet
   lives in S3 outside the repository; a macro expected to process `Fn::ImportValue` or another macro
   (the deploy step's change-set review is CFN-OPS-06)
 - **Why it matters:** what deploys is not what the diff shows, and the macro's Lambda can change behaviour
-  with no template change; the reviewer cannot see generated IAM resources
+  with no template change, so the template the review read is not the one CloudFormation runs
 - **Instead:** keep macro code and snippets in the repository and review the processed template
   (`get-template --template-stage Processed`) or the change set; prefer the LanguageExtensions functions
   or a module where they suffice
@@ -549,15 +560,17 @@ tool rule ID alone does not prove the impact when the tool did not run.
 
 ### CFN-REU-05 StackSet rollout and permission model
 
+Security part (the permission model: self-managed administration and execution roles, who can deploy
+into which accounts): now IAC-SEC-89. The rollout part stays here.
+
 - **Look for:** `AWS::CloudFormation::StackSet` or pipeline `OperationPreferences` with high
   `FailureToleranceCount` or percentage, `MaxConcurrentPercentage: 100`, parallel Regions and no
-  `RegionOrder` on a change to organisation-wide IAM, network or guardrail resources; self-managed
-  permissions where the project deploys into an organisation; a service-managed StackSet whose template
-  references a macro
+  `RegionOrder` on a change to organisation-wide IAM, network or guardrail resources; a service-managed
+  StackSet whose template references a macro
 - **Why it matters:** one bad change reaches every account at once; service-managed StackSets cannot use
   macros
 - **Instead:** `MaxConcurrentCount: 1` and `FailureToleranceCount: 0` with the lowest-impact Region first
-  for risky changes; service-managed permissions through AWS Organizations
+  for risky changes
 - **Severity:** Minor; Major for organisation-wide IAM or network changes; Blocker for a macro under
   service-managed permissions (cannot deploy)
 - **Source:** https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/stacksets-bestpractices.html —
@@ -856,27 +869,16 @@ tool rule ID alone does not prove the impact when the tool did not run.
 
 ### CFN-CR-05 Secrets through a custom resource (security reviewer)
 
-- **Look for:** a secret passed in a custom resource's properties, including through a
-  `{{resolve:secretsmanager:...}}` or `ssm-secure` reference; a handler returning sensitive `Data` without
-  `NoEcho: true`
-- **Why it matters:** secure dynamic references are not supported there, and returned values show in APIs
-  such as `DescribeStackEvents`
-- **Instead:** pass the secret's ARN and have the handler read it with its own scoped permission; set
-  `NoEcho` on sensitive responses
-- **Severity:** Blocker for a plaintext secret in properties, and for sensitive `Data` the change
-  demonstrably exposes; Major for a secure reference in custom-resource properties (unsupported: what
-  the stack does with it is unverified, so mark "unsure") and for possibly sensitive `Data` without
-  `NoEcho`
-- **Source:** https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/dynamic-references.html —
-  "Dynamic references can't be used for secure values (like those stored in Parameter Store or Secrets
-  Manager) in custom resources"; https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/template-custom-resources.html —
-  "If the name-value pairs contain sensitive information, you should use the `NoEcho` field"
+Moved 2026-11-27 to the IaC security catalogue: now IAC-SEC-62
 
 ### CFN-CR-06 Custom resource where a native type exists, or on a dying runtime
 
+Security part (a handler runtime past end of support, which gets no security patches): now IAC-SEC-52.
+The native-type, import and update-block parts stay here.
+
 - **Look for:** a custom resource that creates something with an `AWS::` resource type (verify in the
   Template Reference); an inline `ZipFile` handler on an end-of-life runtime (cfn-lint E2531, W2531,
-  E2533); `cfnresponse` imported under another name
+  E2533), for the update block it brings; `cfnresponse` imported under another name
 - **Why it matters:** hand-written lifecycle code where CloudFormation would manage it, and a handler that
   can no longer be updated
 - **Instead:** the native type; a supported runtime; `import cfnresponse` exactly
@@ -985,25 +987,17 @@ tool rule ID alone does not prove the impact when the tool did not run.
 
 ### CFN-OPS-07 Tagging and deployment role
 
+Security part (the deployment role: a stack created without the project's service role, or a service
+role with `AdministratorAccess`): now IAC-SEC-87. The tagging part stays here.
+
 - **Look for:** no stack-level tags in the pipeline where the project defines a tagging scheme; tag keys
-  or values starting with `aws:`; ASG tags without `PropagateAtLaunch`; a stack created without
-  `--role-arn` where the project uses a service role (an update without it keeps the role already
-  associated with the stack, so check the stack's creation or bootstrap before calling it a
-  caller-credential deploy), or a service role with `AdministratorAccess` (the IAM half goes to the
-  security reviewer)
+  or values starting with `aws:`; ASG tags without `PropagateAtLaunch`
 - **Why it matters:** untagged resources break cost allocation and tag-based access control; an `aws:`
-  tag cannot be updated or removed; a stack with no service role runs every operation with the caller's
-  credentials, so the deployer needs everything the template needs
-- **Instead:** stack-level `Tags` on the deploy call; a least-privilege CloudFormation service role
-- **Severity:** Minor; Major for an administrator service role
+  tag cannot be updated or removed
+- **Instead:** stack-level `Tags` on the deploy call
+- **Severity:** Minor
 - **Source:** https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-properties-resource-tags.html —
-  "If you use this prefix in the `Key` or `Value` property, you can't update or delete the tag";
-  https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/best-practices.html — "To separate
-  permissions between a user and the CloudFormation service, use a service role";
-  https://docs.aws.amazon.com/AWSCloudFormation/latest/APIReference/API_UpdateStack.html — "If you don't
-  specify a value, CloudFormation uses the role that was previously associated with the stack. If no
-  role is available, CloudFormation uses a temporary session that is generated from your user
-  credentials"
+  "If you use this prefix in the `Key` or `Value` property, you can't update or delete the tag"
 
 ### CFN-OPS-08 Nested changes left out of the change-set review
 
@@ -1024,55 +1018,22 @@ tool rule ID alone does not prove the impact when the tool did not run.
 
 ## 8. IAM in templates (CFN-IAM) — security reviewer
 
+Moved 2026-11-27 to the IaC security catalogue,
+`${CLAUDE_PLUGIN_ROOT}/skills/iac-security-reviewer/references/security-dimensions.md`, which the security
+reviewer applies to every template of the change. Each old id below names the rules that absorbed it;
+cite those rules, not the old id.
+
 ### CFN-IAM-01 Wildcards and Not-elements in inline policies
 
-- **Look for:** in `Allow` statements, `Action: "*"` or `service:*`, `Resource: "*"` on resource-scoped
-  actions, and `NotAction`, `NotResource` or `NotPrincipal`, in `AWS::IAM::Role.Policies`,
-  `AWS::IAM::Policy`, `AWS::IAM::ManagedPolicy` and resource policies (cfn-nag F3, F4, F5, W11, W12, W13,
-  W15, W21, F6; Guard registry `IAM_POLICY_NO_STATEMENTS_WITH_ADMIN_ACCESS`). Read the effect, the
-  conditions and the trust relationship before classifying: a `Deny` with `Principal: "*"` and a
-  condition (TLS-only, organisation-only) is protective
-- **Why it matters:** the template grants more than the workload uses, invisible to cfn-lint's schema
-  checks
-- **Instead:** named actions and ARNs built with pseudo parameters, `!GetAtt` and `!Ref`
-- **Severity:** Blocker without the reason the items accept (review.md); Major for `Not*` elements
-- **Source:** https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/best-practices.html — "avoid
-  using wildcard permissions whenever possible"; cfn-nag rule IDs (v0.8.10 source)
+Moved 2026-11-27: now IAC-SEC-01, IAC-SEC-02, IAC-SEC-11
 
 ### CFN-IAM-02 iam:PassRole unscoped
 
-- **Look for:** two separate gaps (cfn-nag F38, F39, F40): role scope, `iam:PassRole` on `"*"` or on a
-  role-path wildcard whose path the same principals can create or change roles in; destination scope,
-  no `iam:PassedToService` condition. A condition does not cure a wildcard role scope, nor a narrow role
-  ARN a missing condition
-- **Why it matters:** the principal can hand any role in scope, including administrator roles, to a
-  service it controls; `iam:PassedToService` narrows only the receiving service
-- **Instead:** the specific role ARN plus `Condition: {StringEquals: {iam:PassedToService:
-  lambda.amazonaws.com}}`
-- **Severity:** Blocker for a wildcard role scope with no accepted reason; Major for a missing
-  destination condition on a specific role
-- **Source:** https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_examples_iam-passrole-service.html
-  (example statement with `"iam:PassedToService"`);
-  https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_iam-condition-keys.html —
-  `iam:PassedToService` "Specifies the service principal of the service to which a role can be
-  passed"; cfn-nag F38, F39, F40
+Moved 2026-11-27: now IAC-SEC-03
 
 ### CFN-IAM-03 Managed policy choice
 
-- **Look for:** `ManagedPolicyArns` with AWS managed `AdministratorAccess` or `*FullAccess` on workload
-  roles (cfn-nag W43, W44); the same inline statement copied into several roles where one
-  `AWS::IAM::ManagedPolicy` would serve
-- **Why it matters:** broad managed policies grow as AWS adds actions; duplicated inline policies drift.
-  Judge a `*FullAccess` policy by the permissions it grants, not its name
-- **Instead:** a customer managed policy scoped to the workload, attached where needed; inline only for a
-  policy unique to one role (a design recommendation; the Guard registry's `IAM_NO_INLINE_POLICY_CHECK`
-  forbids inline policies outright, so follow the project's rule where it adopts that rule)
-- **Severity:** Blocker for `AdministratorAccess` on a workload role without an accepted reason (its
-  document is `Action: "*"` on `Resource: "*"`, review.md's IAM wildcard class); Major for other broad
-  full-access attachments; Minor for duplication
-- **Source:** cfn-nag W43, W44; https://docs.aws.amazon.com/aws-managed-policy/latest/reference/AdministratorAccess.html
-  (policy document `"Action" : "*", "Resource" : "*"`); AWS Guard Rules Registry 1.0.2 rule
-  `IAM_NO_INLINE_POLICY_CHECK`
+Moved 2026-11-27: now IAC-SEC-06
 
 ### CFN-IAM-04 Custom-named IAM resources
 
@@ -1081,118 +1042,43 @@ review.md group 8 (section 11 here)
 
 ### CFN-IAM-05 Lambda permissions without source scoping
 
-- **Look for:** `AWS::Lambda::Permission` with `Principal: "*"` (cfn-nag F13), a service principal and a
-  `SourceArn` without account (S3 bucket ARNs) but no `SourceAccount` (cfn-lint W3663), a principal that
-  does not match the `SourceArn` service (W3664), or an action other than `lambda:InvokeFunction` (cfn-nag
-  W24)
-- **Why it matters:** another account's resource can invoke the function (confused deputy)
-- **Instead:** `SourceArn` plus `SourceAccount: !Ref AWS::AccountId`
-- **Severity:** Blocker for `Principal: "*"`; Major for missing `SourceAccount`
-- **Source:** cfn-lint W3663 ("When configuration a Lambda permission with a SourceArn that doesn't have
-  an AccountId you should also specify the SourceAccount"), W3664; cfn-nag F13, W24
+Moved 2026-11-27: now IAC-SEC-14
 
 ### CFN-IAM-06 Policies that lint cannot vouch for
 
-- **Look for:** cfn-lint E3510, E3512, E3530 (identity, resource and trust policy structure), W3037
-  (invalid permission), I3510 (resources that do not match the action); action names the reviewer has not
-  verified
-- **Why it matters:** an invalid action deploys but grants nothing, so the workload fails at run time, or
-  a typo in a `Deny` silently allows
-- **Instead:** fix the names against the Service Authorization Reference; run `cfn-policy-validator`
-  where the project adopts it
-- **Severity:** Blocker for an E35xx result in the project's validation (an error bit is red
-  validation, standalone-review section 2); Major for W3037 and for unverified action names where lint
-  did not run (report them as unvalidated observations); Minor for I3510
-- **Source:** cfn-lint E3510, E3512, E3530, W3037, I3510; practices section 8
+Moved 2026-11-27: now IAC-SEC-10
 
 ## 9. Secrets and data exposure (CFN-SEC) — security reviewer
 
+Moved 2026-11-27 to the IaC security catalogue that section 8 names; its Secrets and state group holds
+these rules, with the CloudFormation forms each names.
+
 ### CFN-SEC-01 Secrets as parameters
 
-- **Look for:** a password, token or key as a `Parameter` (cfn-lint W1011, W2501), with or without
-  `NoEcho`; a `NoEcho` parameter referenced in `Metadata` (W2010; in `Outputs` it is CFN-SEC-05); a
-  secret `Default`
-- **Why it matters:** the project forbids secret parameters (practices section 8) whether or not they
-  leak today; `NoEcho` masks the stack's describe calls but not `Metadata` or `Outputs`, and the value
-  still passes through whatever supplies the parameter (parameter files, CI variables) and any service
-  that logs it
-- **Instead:** `{{resolve:secretsmanager:...}}`, or a managed-secret property of the resource (for RDS,
-  `ManageMasterUserPassword`; verify in the Template Reference)
-- **Severity:** Blocker for a secret default or literal, or a demonstrated exposure (review.md);
-  Major for a `NoEcho` secret parameter, the policy violation alone
-- **Source:** https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/best-practices.html — "Be aware
-  that `NoEcho` doesn't prevent the value from being logged if it's passed to other services or resources
-  that might log the value"; cfn-lint W1011, W2501, W2010
+Moved 2026-11-27: now IAC-SEC-61
 
 ### CFN-SEC-02 Dynamic reference in the wrong place
 
-- **Look for:** a dynamic reference or `NoEcho` value in a property that is part of the resource's primary
-  identifier (the `Ref` return value); a `{{resolve:...}}` inside EC2 `UserData` or
-  `AWS::CloudFormation::Init`; `ssm-secure` in an unsupported property (cfn-lint E1027); a reference
-  passed through `AWS::Include` or SAM expecting resolution before the transform
-- **Why it matters:** the plaintext can become the resource ID and appear in outputs and ARNs, or the
-  literal reference string is deployed
-- **Instead:** keep dynamic references out of identifier properties; fetch secrets at boot from the
-  instance role
-- **Severity:** Blocker for a secure reference (`secretsmanager`, `ssm-secure`) or a `NoEcho` value in
-  an identifier property; Minor for a non-secret `ssm` reference there (AWS still advises against it);
-  Major otherwise
-- **Source:** https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/dynamic-references.html —
-  "Avoid including dynamic references, or any sensitive data, in resource properties that are part of a
-  resource's primary identifier" and "Dynamic references are also not supported in
-  `AWS::CloudFormation::Init` metadata and Amazon EC2 `UserData` properties"
+Moved 2026-11-27: now IAC-SEC-62
 
 ### CFN-SEC-03 Secret resolved into a visible configuration
 
-- **Look for:** `{{resolve:secretsmanager:...}}` in a Lambda `Environment.Variables`, an ECS container
-  `Environment` (not `Secrets`), a Step Functions definition or any property the service shows back in its
-  console or describe API
-- **Why it matters:** CloudFormation does not persist the value, but the target service keeps it as
-  resource configuration, readable by whoever may read that configuration. Lambda encrypts environment
-  variables at rest, so the risk is who can read the configuration and that the function receives the
-  plaintext, not unencrypted storage
-- **Instead:** pass the secret ARN and read at run time, or the service's native secret injection (ECS
-  `Secrets`)
-- **Severity:** Major
-- **Source:** https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/dynamic-references-secretsmanager.html —
-  "the secret value may show up in the service whose resource it's being used in. Review your usage to
-  avoid leaking secret data"; https://docs.aws.amazon.com/lambda/latest/dg/security-encryption-at-rest.html —
-  "AWS Lambda always provides at-rest encryption for the following resources: Environment variables"
+Moved 2026-11-27: now IAC-SEC-63
 
 ### CFN-SEC-04 Pinned secret versions and rotation assumptions
 
-- **Look for:** `secretsmanager` references with an explicit `version-id` or `version-stage` outside a
-  test or rollback case; a design that expects a rotated secret to reach the resource without a stack
-  update
-- **Why it matters:** a `version-id` pins one version; a `version-stage` pins a label, which rotation
-  moves (a versionless reference defaults to `AWSCURRENT`); and CloudFormation re-reads a secret only
-  when the resource holding the reference is updated, so a rotated value does not reach that resource
-  until then
-- **Instead:** versionless references; rotation handled by the service integration, not by redeploys
-- **Severity:** Minor; Major when the design depends on a rotated value reaching a resource with no
-  update (the documented RDS `MasterPassword` case); mark the outage impact "unsure" unless the
-  change shows it
-- **Source:** https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/dynamic-references-secretsmanager.html —
-  "Use versionless references for your CloudFormation templates", "Secrets Manager uses staging labels
-  to keep track of different versions during the rotation process", "If you don't specify either
-  `version-stage` or `version-id`, then the default is the `AWSCURRENT` version" and "CloudFormation
-  retrieves the secret value only during resource creation or updates that modify the resource
-  containing the dynamic reference"
+Moved 2026-11-27: now IAC-SEC-67
 
 ### CFN-SEC-05 Sensitive outputs
 
-- **Look for:** `Outputs` values carrying passwords, keys, connection strings with credentials, or a
-  `NoEcho` parameter
-- **Why it matters:** outputs are never redacted and are readable by anyone with `DescribeStacks`
-- **Instead:** output the secret's ARN or name only
-- **Severity:** Blocker
-- **Source:** https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/outputs-section-structure.html —
-  "We strongly recommend you don't use this section to output sensitive information, such as passwords
-  or secrets"
+Moved 2026-11-27: now IAC-SEC-65
 
 ## 10. Tests, rules and suppressions (CFN-TST)
 
 ### CFN-TST-01 Unjustified suppressions
+
+Security part (a suppression of a security rule, judged as if it were absent): now IAC-SEC-92. The
+suppression hygiene below stays here, for every rule.
 
 - **Look for:** new `Metadata: cfn-lint: config: ignore_checks` at template or resource level, Guard
   `Metadata: guard: SuppressedRules`, cfn-nag `rules_to_suppress`, or `.cfnlintrc` `ignore_checks`
@@ -1239,8 +1125,10 @@ review.md group 8 (section 11 here)
   versions and aliases, the change-set replacement rule, `CAPABILITY_NAMED_IAM` on the deploy call:
   `review.md` groups 1, 6, 7 and 8 and `cloudformation-practices.md` sections 2, 5, 8, 9 and 10; this
   file does not restate them
-- The full IAM, encryption, network-exposure, confused-deputy and S3 public-access checklist:
-  `skills/iac-security-reviewer/SKILL.md`
+- Every security check (IAM, trust and confused deputy, S3, encryption, network exposure, entry points,
+  secrets, logging, supply chain, scanner suppressions, and the security consequence of a lifecycle
+  defect): the IaC security catalogue,
+  `${CLAUDE_PLUGIN_ROOT}/skills/iac-security-reviewer/references/security-dimensions.md`
 - Schema validity of every property and value (E3002, E3003, E3012, E3030 and the rest of the E rules):
   cfn-lint and cfn-validate in the read-only checks. Reuse the recorded validation result and report the
   underlying finding once; when the tool did not run, label a manual observation "unvalidated", never
@@ -1282,9 +1170,6 @@ review.md group 8 (section 11 here)
 - https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/using-cfn-stack-drift.html
 - https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/using-cfn-rollback-triggers.html
 - https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-properties-resource-tags.html
-- https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/dynamic-references.html
-- https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/dynamic-references-secretsmanager.html
-- https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_examples_iam-passrole-service.html
 - https://docs.aws.amazon.com/wellarchitected/latest/reliability-pillar/rel_tracking_change_management_automated_changemgmt.html
 - https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/protect-stack-resources.html
 - https://docs.aws.amazon.com/AWSCloudFormation/latest/APIReference/API_UpdateStack.html
@@ -1295,10 +1180,7 @@ review.md group 8 (section 11 here)
 - https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-properties-cloudformation-stackset-autodeployment.html
 - https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-attribute-creationpolicy.html
 - https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-properties-dynamodb-table-pointintimerecoveryspecification.html
-- https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_iam-condition-keys.html
-- https://docs.aws.amazon.com/aws-managed-policy/latest/reference/AdministratorAccess.html
 - https://docs.aws.amazon.com/lambda/latest/dg/lambda-runtimes.html
-- https://docs.aws.amazon.com/lambda/latest/dg/security-encryption-at-rest.html
 - cfn-lint rules catalogue, https://github.com/aws-cloudformation/cfn-lint/blob/v1.57.2/docs/rules.md
   (tag v1.57.2, read 2026-10-16), and README (configuration and Metadata sections)
 - cfn_nag v0.8.10 rule sources, https://github.com/stelligent/cfn_nag/tree/v0.8.10/lib/cfn-nag/custom_rules

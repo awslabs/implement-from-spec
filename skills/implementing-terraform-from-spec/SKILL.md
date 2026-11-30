@@ -18,7 +18,7 @@ when_to_use: >-
   Terraform repository with specification/ or ai-planning/. The skill still plans and asks for a fresh
   approve: nothing is written without a plan approved in this session.
 argument-hint: "<repo> <SPEC ids | specification file | ai-planning/feature.md>"
-compatibility: Claude Code 2.1.271 or later, 2.1.295 or later recommended, with the implement-from-spec plugin installed (its hooks register the approval gate). python3 3.9 or later (standard library only), git and terraform on PATH; tflint and checkov optional. The AWS CLI only for the external reviewer, when it is enabled in aws-profile mode. The aws-documentation MCP server; the terraform MCP server when connected, otherwise the Terraform Registry docs online.
+compatibility: Claude Code 2.1.271 or later (2.1.295 recommended) with the implement-from-spec plugin (its hooks register the approval gate). python3 3.9 or later, git and terraform on PATH; checkov for the review's security scan; tflint optional. The dependency checks read declarations and lock files as data, with no Terraform command or network. The AWS CLI only for the external reviewer in aws-profile mode. The aws-documentation MCP server; the terraform MCP server, else the Terraform Registry docs online.
 ---
 
 # Implementing Terraform from specification items
@@ -52,8 +52,55 @@ module patterns that passes a targeted plan with zero destroys.
   to break one stops for the user
 - Resource arguments and IAM actions come from the provider and AWS documentation read in this session
   (terraform MCP or the Registry; `aws-documentation` MCP), never from memory
+- No provider or module the plan does not name. A provider's source address and constraint, a registry
+  module's exact version and a git module's commit hash come from the specification, the repository's
+  own roots and modules, or the registry or repository page read in this session, never from memory; one
+  the plan chooses itself is marked as the plan's own choice, with the dependency check's result beside it
+  (step 3)
 - Check continuously: `terraform fmt` and `validate` on each module as it is written, and `fmt -recursive`
   and `validate` on the root in the main conversation after every wave
+- No provider, module or plugin from the repository runs on this machine. `validate`, `plan`, `test` and
+  `providers schema` start the provider binaries a `.terraform/` holds, `init` installs from
+  `.terraform/modules` and from the `terraform.d/plugins` of the shell's working directory, and an
+  inherited `TF_CLI_CONFIG_FILE` can carry `dev_overrides` that point at a directory of the repository;
+  a repository can commit all of them. The review's procedure
+  (`${CLAUDE_PLUGIN_ROOT}/skills/reviewing-terraform-changes/references/standalone-review.md` section 2,
+  check 3) is the reference; this skill applies it as follows:
+  - Before the run's first Terraform command other than `fmt`, list what git tracks, in any ASCII letter
+    case (macOS and Windows file systems ignore it, so `.TERRAFORM` is `.terraform` to Terraform):
+    `git -C <repo> ls-files -- ':(icase,glob)**/.terraform/**' ':(icase,glob)**/terraform.d/**'`. A
+    `.terraform/` git ignores is the user's own `init`'s and is not listed. That listing cannot see a
+    `.terraform` that is itself a symlink (to a committed `tools/cache`, say, whose `providers/` then
+    holds no excluded name), so two more listings, with their error output shown, count as listed too:
+    every tracked symlink or submodule anywhere in the repository, and every `.terraform` that is a
+    symlink, tracked or not:
+
+        git -C <repo> ls-files -s | awk '$1 == "120000" || $1 == "160000"'
+        find <repo> -path <repo>/.git -prune -o -iname .terraform -type l -print
+  - Make the run's own directory for Terraform files once: `mktemp -d "${TMPDIR:-/tmp}/<slug>-tf.XXXXXX"`
+    alone, then its printed path, `<tfwork>`, written out literally in every later command (K22 cannot
+    resolve a shell variable set in another call and denies a target it cannot resolve). Its
+    `<tfwork>/cli.tfrc` is a CLI configuration of the skill's own, in the review's two forms: a
+    `filesystem_mirror` at the absolute `realpath` of a mirror outside the repository, or, only after the
+    user's yes to a question naming every provider `terraform providers` lists with its host,
+    `direct {}`. Downloading providers is always the user's step after that yes
+  - Nothing listed by any of the three: `init -backend=false`, `validate`, the targeted plan and `terraform test` run in the
+    project, each under `env -i PATH="<terraform's directory>:/usr/bin:/bin" HOME="$HOME"
+    TMPDIR="${TMPDIR:-/tmp}" CHECKPOINT_DISABLE=1 TF_CLI_CONFIG_FILE=<tfwork>/cli.tfrc` plus
+    `AWS_PROFILE=<the profile>` for `plan` and `test` and, after a yes to a download, the proxy variables,
+    so no inherited `TF_*` variable (`dev_overrides`, `TF_CLI_ARGS*`, `TF_DATA_DIR`,
+    `TF_PLUGIN_CACHE_DIR`, `TF_REATTACH_PROVIDERS`) applies. `init` takes `-lockfile=readonly` when the
+    root has a `.terraform.lock.hcl`, unless the plan names the lock update, which stays the user's step
+    (step 6, *Providers and modules*)
+  - Anything listed, or any error: for the whole run nothing but `fmt` runs in the project, every
+    `validate` runs in the review's scratch copy exactly as check 3 says (the files git tracks, copied one
+    by one; a tracked symlink or submodule there makes it not run; the same environment; providers only
+    from a mirror outside the repository or, after the user's yes, the origin registries, otherwise
+    recorded as not run), the targeted plan and `terraform test` are the operator's step after the
+    listed entries are gone, and the plan names each tracked `.terraform` or `terraform.d` directory, and
+    each `.terraform` symlink, as an IAC-SEC-81 finding (the review reports it with the audit's
+    IAC-DEP-10)
+  - TFLint never runs in place (`references/terraform-practices.md` section 4)
 - A user who waives the plan ("skip it", "it's tiny", "just write the HCL") still gets one, sized to the
   change: say in one sentence that nothing outside `ai-planning/` is written before a plan is approved in
   this session (contract section 5), then run the workflow from step 1. A plan approved in an earlier
@@ -87,12 +134,12 @@ Copy this checklist into the reply and tick it off. Nothing is written outside `
 Terraform implementation:
 - [ ] 1 Ingest: binaries checked; specification detected (spec-layout detect); spec, invariants, module patterns, provider docs read; "what I read" posted
 - [ ] 2 Plan written to ai-planning/<slug>.plan from references/plan-template.md, specification changes drafted under ai-planning/<slug>.spec/
-- [ ] 3 Analysis gate: spec-trace plan and spec-layout check exit 0; self-review below passes (back to 2 on any failure)
+- [ ] 3 Analysis gate: spec-trace plan and spec-layout check exit 0; self-review below passes, each new or changed provider and module checked with the dependency check (back to 2 on any failure)
 - [ ] 4 User replied "approve"
 - [ ] 5 Ledger created; specification written from the approved draft first, its documents synced in the last wave; modules in waves; fmt and validate after each module
 - [ ] 6 Targeted plan: zero destroys, zero unplanned changes (stop on anything unexpected)
 - [ ] 7 Verification: each item exists/substantive/wired/proven; spec-trace code and spec-layout check exit 0 (back to 5 on any failure)
-- [ ] 8 Docs and cost file synced; review (reviewing-terraform-changes, external stage per contract section 9); state line read; fix rounds (cap 2)
+- [ ] 8 Docs and cost file synced; review (reviewing-terraform-changes: code and security reviewers, Checkov scan, dependency audit, external stage per contract section 9); state line read; fix rounds (cap 2)
 - [ ] 9 fmt, validate and targeted plan green on the last fixed tree; review snapshot still valid
 - [ ] 10 Report sent, nothing applied
 ```
@@ -105,7 +152,10 @@ First check the binaries this skill needs, read-only:
 
 Exit 69 means a required binary is missing or too old: stop before planning, name each gap from the
 output, and tell the user that `/implement-from-spec:setup` can install it. Never install anything
-yourself. A missing optional tool (TFLint, Checkov) is noted, and its check is reported as not run.
+yourself. A missing TFLint is noted, and its check is reported as not run. A missing Checkov, or one
+outside the supported range, is not a stop either: note it with the remedy the output names, because the
+review's Checkov gate then reports not run and leaves verification incomplete, so the change cannot be
+reported complete until it is installed.
 
 Then find the specification (contract section 13), read-only:
 
@@ -158,9 +208,13 @@ Then contract section 2, and for Terraform:
    each argument or IAM action taken without a read page as unverified, with the routes tried. Never run
    `terraform init`, `get` or `providers lock` in the project before approval: they write `.terraform/` and `.terraform.lock.hcl` into the root, and K22
    denies it. When the local schema is needed (`terraform providers schema -json`), copy the root's
-   `versions.tf` into a throwaway root written as `"${TMPDIR:-/tmp}/<slug>-schema"` (Linux often leaves
-   `TMPDIR` unset, and K22 denies a target it cannot resolve) and run
-   `terraform -chdir="${TMPDIR:-/tmp}/<slug>-schema" init -backend=false` there
+   `versions.tf` into a throwaway root in a private directory: `mktemp -d "${TMPDIR:-/tmp}/<slug>-schema.XXXXXX"`
+   alone (Linux often leaves `TMPDIR` unset), then its printed path written out literally, since K22
+   denies a target it cannot resolve. There, under the standing rule's `env -i` environment and a
+   `<tfwork>/cli.tfrc` of the skill's own, list the providers with `terraform providers`, ask before any
+   download naming each one with its host, and on yes run `init -backend=false` and the schema command;
+   the explicit configuration also keeps the project's `terraform.d/plugins` unread, which Terraform
+   otherwise reads from the shell's working directory even with `-chdir`
 6. Open questions about live account state become *pre-apply manual checks* in the plan; do not query
    live AWS during planning
 
@@ -211,6 +265,38 @@ then the check also fails `draft-digest-mismatch` when the draft no longer match
   `prevent_destroy` or deletion protection where data lives; `destroy` of the new modules cannot cascade
   into existing state
 - **Targeted plan**: `-target` names the new modules only
+- **Providers and modules**: every provider requirement and module call the change adds or changes is in
+  section 6 of the plan with its source, its version and where the version comes from (standing rules);
+  each meets `references/terraform-practices.md` section 2's pinning item. A root the change adds, or
+  whose providers it changes, needs its `.terraform.lock.hcl` written or updated: the command that does
+  it (`terraform providers lock`, or `terraform init -upgrade`) downloads every provider, so it is the
+  user's step, named in section 6 and the pre-apply checks of the plan, and the lock file is committed
+  with the change
+- **Dependency check**: check every provider and module coordinate the plan names, in one call:
+
+      python3 -I "${CLAUDE_PLUGIN_ROOT}/core/scripts/dependency-audit.py" check 'terraform:provider:<address>@<constraint>' 'terraform:module:<source>@<version>' ...
+
+  It judges the rules that need no repository (a module's source form and version, IAC-DEP-04 to
+  IAC-DEP-07; a provider named without a namespace, IAC-DEP-08), runs no Terraform command, uses no network
+  and writes nothing, so it runs before approval. A module source keeps its whole form, `git::` prefix,
+  `//` subdirectory and `?ref=` included, with `@<version>` after it only for a registry module; quote
+  each argument, since a constraint holds spaces and `>`. Section 6 of the plan records each result in the
+  template's form (`references/plan-template.md`):
+  - `<coordinate>: no IAC-DEP rule broken (...)`: that is all it shows. The audit has no provider or module
+    advisory data in this release, so the plan never claims a version is free of known vulnerabilities,
+    exists or is compatible
+  - `<coordinate>: IAC-DEP-<nn> <class>: <title>; remedy: ...` (exit 2, a Minor included) is never left
+    silently. A form the plan chose itself gives way to the remedy (an exact registry version, a full
+    commit hash, an explicit source address) read from the registry or repository in this session and is
+    listed under *Needs your approval* (step 4); a form the specification or the project's rules ask for
+    is theirs to change, so it stays on record and the same line proposes the compliant form as the
+    recommended answer the design follows. When a specification item states the form, following the
+    remedy changes that item: the draft carries it changed and `## Specification changes` records it
+    (contract section 13); digest the draft again and re-run both checks of this step
+  - `<coordinate>: not judged here (...)` (a local module source) or the user asking to skip the check:
+    "not checked (<reason>)"; the review's audit reads the repository after implementation, lock files
+    included
+  - exit 64 (a coordinate in another form): fix the argument once
 - **Operator steps**: every value a smoke check or the report's next steps read (a queue URL, an ARN)
   comes from a root output a task adds, with that root's `outputs.tf` in the task's Owns; a rollback
   removes only the new resources, by their own addresses, never a `-target` on an existing module
@@ -231,6 +317,7 @@ then the check also fails `draft-digest-mismatch` when the draft no longer match
 Contract section 5. End the turn with this message in plain text (never AskUserQuestion, whose answers
 do not reach the hook), its lines filled in and in this order, then stop:
 
+    Needs your approval: <provider or module> <the form the plan follows> (dependency check: <the form first named> breaks <IAC-DEP-nn>)
     Plan: ai-planning/<slug>.plan (<Scope IDs>, <n> tasks in <n> waves)
     Specification: <no change | <n> new, <n> changed, <n> struck items (<IDs>), drafted under ai-planning/<slug>.spec/ | none found: a baseline of <n> items derived from the code and <n> new items, drafted under ai-planning/<slug>.spec/>
     Design: <two to four sentences: what is created or changed, in which module and root, how it is wired, and the values the items fix (names, retention, protection, grants)>
@@ -241,6 +328,10 @@ do not reach the hook), its lines filled in and in this order, then stop:
 The `Design:` line is mandatory: the user approves a design, not a file name, so it says in prose (no
 HCL, no policy JSON) what the plan builds. The last line is contract section 5's question word for word,
 with the plan name given as the plan's file name without `.plan`. Before sending it:
+
+- The dependency check changed a provider or module form (step 3): one `Needs your approval:` line per
+  coordinate, above `Plan:`; leave the line out when there is none. Say that approve accepts the forms the
+  plan follows; any other answer goes into the plan, and approval is asked again
 
 - The user waived the plan ("skip the plan", "just write the HCL"): open the message with one sentence
   saying the plan is still required, because the approval gate denies every write outside
@@ -281,7 +372,9 @@ Contract sections 6 and 7, with these Terraform specifics:
   matches exact IDs, so "SPEC-F021 through SPEC-F027" cites only the two ends. Say so in each
   subagent's brief
 - A subagent runs `terraform fmt` and `validate` on the modules it owns only; the main conversation runs
-  `fmt -recursive` and `validate` on the root after each wave
+  `fmt -recursive` and `validate` on the root after each wave. Both follow the standing rule on a
+  repository's own `.terraform/` and `terraform.d/` (in place or in a scratch copy), and each brief says
+  which applies
 - Then the targeted plan from the plan's validation section. It reads live state, so K22 asks: run it
   and let that prompt confirm it (contract section 12). Required:
   zero destroys, zero changes to existing resources apart from the documented attachment point receiving
@@ -311,15 +404,23 @@ snapshot invalidates it and its state. Then invoke the skill
 `implement-from-spec:reviewing-terraform-changes` with the change mode (`--base <the ledger's baseline
 commit>`), the plan path, the ledger path and the specification files in scope as context. One
 preparation call (`core/scripts/review-prepare.py`) creates the review snapshot, classifies its risk,
-writes every reviewer's brief and settles the external stage; the review then dispatches the Terraform
-code and security reviewers (this skill's `references/review.md`) and every security hand-off the risk
-names in one message, with short prompts that point at the briefs. The external stage runs on every
-review, with this skill's `references/review-focus.md`: by the preparation when the setting is off,
-otherwise through a generic subagent loading `implement-from-spec:running-external-review` in the same
-message. The script reads the plugin's settings and prints an `External review:` status line, which goes
+writes every reviewer's brief, registers the dependency audit and the Checkov gate and settles the
+external stage; the review
+then dispatches the Terraform code and security reviewers (this skill's `references/review.md`; the security reviewer applies its
+groups 3 and 4 through the shared AWS IaC security catalogue,
+`${CLAUDE_PLUGIN_ROOT}/skills/iac-security-reviewer/references/security-dimensions.md`) and every
+security hand-off the risk names in one message, with short prompts that point at the briefs. The
+external stage runs on every review, with this skill's `references/review-focus.md`: by the preparation
+when the setting is off, otherwise through a generic subagent loading
+`implement-from-spec:running-external-review` in the same message. The script reads the plugin's settings and prints an `External review:` status line, which goes
 into the report unquoted, character for character; a user who asks to keep the change away from the
 external reviewer gets `--external-review off` on the preparation call, which then runs the script itself
-and records the line. The review runs and records fmt and validate against the snapshot, takes the
+and records the line. The review runs and records fmt and validate against the snapshot, runs the
+Checkov gate (`iac-scan.py scan --snapshot <DIR> --stack terraform`, a gate that records its own result)
+on every root module that reaches a changed Terraform directory, hardened and offline, with each failing
+check mapped to its catalogue rule, runs the dependency audit
+(`dependency-audit.py audit --snapshot <DIR> --ecosystem terraform`, a gate that records its own result)
+on every provider requirement, module call and lock file of the repository, takes the
 destroy and replacement evidence from the targeted (and full) plans the ledger records, and returns one
 verified report whose state block ends in the `ifs-review-state:` JSON line. Read that line, not the
 prose:
@@ -335,15 +436,34 @@ prose:
   fixing, list them and ask the user whether the approach itself should change. Reaching the cap is
   never a clean result
 - **Deferrals**: a Major stays open only with the user's agreement, recorded in the ledger's
-  `## Deferred`. A security Blocker or Major (groups 3 and 4, or a hand-off reviewer's) is deferred only
-  by the user in the conversation, recorded there with the user's words and the date; never defer one
-  yourself. Any other Blocker is fixed, or the state stays Blocked
+  `## Deferred`. A security Blocker or Major (groups 3 and 4, the Checkov gate's, the dependency audit's,
+  or a hand-off reviewer's) is deferred only by the user in the conversation, recorded there with the user's words and
+  the date; never defer one yourself. Any other Blocker is fixed, or the state stays Blocked
+- **A dependency finding** (source `dependency audit`, rule IAC-SEC-81; an IAC-DEP-09 entry rule IAC-SEC-80
+  instead) is fixed by the remedy its Fix
+  names, in the file that declares it: an exact registry version or a full commit hash read from the
+  registry or repository in this session, an explicit provider source, a module moved into the repository.
+  A missing or stale lock file is written by `terraform providers lock`, which downloads every provider:
+  give the user that command for the root, never run it yourself, and the finding stays open until the
+  lock file the user commits shows in a fix round. A fix outside the approved plan's *Owns*, or a form the
+  plan names otherwise, is an amendment (contract section 5), with the item redrafted when a specification
+  item states it (contract section 13), unless the user accepts the entry: the reviewing skill then runs
+  the audit again with that entry's id, because a failed audit keeps the review Blocked whatever is
+  deferred. Never accept one yourself
+- **A Checkov finding** (source `checkov`, under its catalogue rule) is fixed by the rule's Instead in
+  the resource the entry names, never by a `#checkov:skip` comment or a scanner configuration: the gate
+  counts a suppressed check as failing, and the suppression is itself judged (IAC-SEC-92). A Checkov
+  fail keeps the review Blocked until the fix shows in a fix round's scan or the user accepts the entry
+  in the conversation, and the reviewing skill then runs the scan again with that entry's occurrence id;
+  never accept one yourself. A fix outside the plan's *Owns* is an amendment (contract section 5)
 - **Verification incomplete** or **Approval required**: the reasons go into the report's Review state and
-  Status lines as the review gave them; the change is not reported complete, and the skill never gives
-  the human approval itself
+  Status lines as the review gave them (a Checkov scan or a dependency audit that did not run, or whose
+  coverage was partial, is one); the change is not reported complete, and the skill never gives the human approval itself
 
 Verify argument and IAM claims in the provider docs before acting on a finding; a finding left unfixed
-gets a stated reason.
+gets a stated reason. A security finding cites its catalogue rule (`IAC-SEC-<nn>`): the rule's Instead
+field is the safe form to fix it with, and a finding still cited under a retired TF-SEC id resolves
+through the catalogue's `id-migration.json`.
 
 ### 9–10. Re-validate, report
 
@@ -352,8 +472,11 @@ report, run
 `python3 -I "${CLAUDE_PLUGIN_ROOT}/core/scripts/review-snapshot.py" verify <the last review's snapshot directory>`;
 on exit 3 (an edit after the review), run one more round on the delta (it counts towards the cap) or
 report "verification incomplete (review snapshot invalidated: <paths>)". Report (contract section 11)
-with the targeted (and, when run, full) plan's counts, the cost delta against the baseline, and the
-operator's apply command; the Review and Review state lines come from the JSON line, and Status is
+with the targeted (and, when run, full) plan's counts, the cost delta against the baseline, the
+operator's apply command, and on the checks line the Checkov scan's status line and, last, the
+dependency audit's entry, both copied from the review's `Read-only checks:` line (the audit's is its
+last entry) character for character; the Review and Review state lines come from
+the JSON line, and Status is
 "implementation complete" only when the last review was complete and its snapshot is still valid. Copy
 the review's `External review: <state> (<reason>)` line (the runner's, or the preparation's when the
 setting is off) into it character for character as plain text on its own line, for example External
@@ -366,10 +489,15 @@ quotation marks or in a code span, is not the line.
 - `references/terraform-practices.md`: the default module pattern and checklist, state safety, validation;
   read in phase 1 and in phase 3
 - `references/review.md`: the Claude stage's checklist and output format, read by the reviewers
-  `reviewing-terraform-changes` dispatches
+  `reviewing-terraform-changes` dispatches; the security reviewer's depth for its groups 3 and 4 is the
+  shared catalogue `${CLAUDE_PLUGIN_ROOT}/skills/iac-security-reviewer/references/security-dimensions.md`
 - `references/review-focus.md`: what the external stage looks hardest at
 - `gate_rules.json`: K22's command rules for this skill (plan, test, apply, destroy, import, state edits,
   state migration and mutating AWS calls ask)
+- `${CLAUDE_PLUGIN_ROOT}/core/scripts/dependency-audit.py`: run (never read) for the plan's dependency
+  check (`check`); the review runs its `audit`
+- `${CLAUDE_PLUGIN_ROOT}/core/scripts/iac-scan.py`: the Checkov gate, run (never read) by the review on
+  its snapshot; this skill reads its status line from the review's report
 - `${CLAUDE_PLUGIN_ROOT}/core/scripts/spec-layout.py`: run (never read) to find the specification
   (`detect`) and to check it in the analysis gate and the verification (`check`); the specification
   work itself is the skill `implement-from-spec:spec-handling`

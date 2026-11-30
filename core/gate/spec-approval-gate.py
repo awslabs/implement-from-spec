@@ -27,11 +27,13 @@ own state, its directory (core/gate/), the plugin's hooks/, the skills' rules an
 tree (the plugin root, or its core/, hooks/, bin/, skills/, agents/ and .claude-plugin/ when it holds no
 manifest; in plugin mode also the plugin root above --skills-dir) are never writable while the gate is
 registered, and neither is the other hooks' state (core/gate/ifs_paths.py state_write_roots: the reviewer
-registrations, the activation records, the review snapshots and the timing log) or the dependency audit's
-advisory cache and build output, which only the audit's own commands write, so a tool call cannot lift a
-reviewer's isolation, rewrite a snapshot's records or plant an advisory dataset that reads a vulnerable project
-as clean; a shell command may not even name the registrations or the records. An edit of an approved plan revokes the approval when the edit starts (PreToolUse), not only when
-it is recorded, and so does a write into its specification draft (Specification drafts, below).
+registrations, the activation records, the review snapshots and the timing log), the dependency audit's
+advisory cache and build output or the IaC scan's raw scanner output, which only their own commands write, so a
+tool call cannot lift a reviewer's isolation, rewrite a snapshot's records, plant an advisory dataset that reads a
+vulnerable project as clean or plant a scanner report that reads a failing template as clean; a shell command
+may not even name the registrations or the records. An edit of an approved plan revokes the approval when the
+edit starts (PreToolUse), not only when it is recorded, and so does a write into its specification draft
+(Specification drafts, below).
 
 Activation records (plugin mode). Starting a gated skill also writes
 ~/.local/state/implement-from-spec/active/gate-<session>.json, which names the session's state file and is
@@ -281,9 +283,11 @@ SETUP_STATE_DIR = os.path.realpath(os.path.join(
 # file could shadow a module it imports, ifs_paths.py included), the plugin's hook registrations, the skills'
 # rule files and setup's state (G6); the other hooks' state (ifs_paths.state_write_roots: the isolation hook's
 # reviewer registrations, the activation records, the review snapshots and the timing log), so a tool call cannot
-# remove a reviewer's registration or rewrite a snapshot's records and their hashes; and the dependency audit's
+# remove a reviewer's registration or rewrite a snapshot's records and their hashes; the dependency audit's
 # advisory cache and build output (ifs_paths.dependency_audit_dirs), which only the audit's own commands write, so a
-# tool call cannot plant an advisory dataset that reads a vulnerable project as clean.
+# tool call cannot plant an advisory dataset that reads a vulnerable project as clean; and the IaC scan's raw scanner
+# output (ifs_paths.iac_scan_dirs, ~/.local/state/implement-from-spec/iac-scan), which only core/scripts/iac-scan.py
+# writes, so a tool call cannot plant a Checkov or cfn-guard report that reads a failing template as clean.
 GATE_DIR = os.path.dirname(HOOK_FILE)
 STATE_WRITE_ROOTS = load_paths().state_write_roots()
 STATE_NAME_ROOTS = load_paths().state_name_roots()
@@ -1011,8 +1015,8 @@ def plugin_trees():
 
 def protected_dirs():
     """The directories no tool call writes into while the gate is registered: the gate's state, code and hook
-    registrations, setup's state, the other hooks' state and the dependency audit's directories (the write roots), and
-    the installed plugin trees."""
+    registrations, setup's state, the other hooks' state, the dependency audit's and the IaC scan's directories (the
+    write roots), and the installed plugin trees."""
     r = roots()
     return [r["state_dir"], r["gate_dir"], r["hooks_dir"], r["setup_dir"]] + r["write_roots"] + plugin_trees()
 

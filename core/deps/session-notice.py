@@ -130,7 +130,7 @@ def message(result: Optional[dict]) -> Optional[str]:
     stacks = ", ".join(s for s in result.get("stacks") or [] if isinstance(s, str)) or "unknown"
     found = ", ".join(gaps) if gaps else "a problem (exit code " + str(result.get("exit")) + ")"
     return (f"implement-from-spec: its last dependency check ({result['at'][:10]}, stacks: {stacks}) found "
-            f"required tools missing, too old or unusable: {found}. If the user starts one of its skills, "
+            f"required tools missing, too old, unsupported or unusable: {found}. If the user starts one of its skills, "
             f"mention once that {SETUP_COMMAND} can install them (only with their approval)")
 
 

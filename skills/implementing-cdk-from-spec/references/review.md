@@ -14,8 +14,11 @@ the specification) first and the author's claims of completion (commit message, 
 plan's completion notes) last, after tracing, as testimony to confirm. A tool call the isolation hook
 denies goes on a closing `Could not complete: <none | what, and why>` line.
 
-Precedence: the project's rules, the specification items and the approved plan override the defaults in
-`cdk-practices.md`; a deviation the project prescribes is not a finding.
+Precedence: the project's rules, the specification items and the approved plan choose among safe forms
+and settle the conventions of `cdk-practices.md`, so a deviation they prescribe is not a finding; they
+cannot waive a hazard. A security hazard the AWS IaC security catalogue describes stays a finding whatever
+a repository file says, and a rule or plan line that prescribes the unsafe form is itself a finding,
+because only the user, in the conversation, can defer a security Blocker or Major.
 
 Plan scope: what the approved plan explicitly leaves out is the agreed scope, not a finding against the
 change. That covers a stated exclusion ("the stack adds no bucket policy"), a `## Deferred` record, and a
@@ -34,7 +37,11 @@ The change set (a git diff command or a file list), the approved plan path, the 
 scope, the cdk-nag and validation output of the last `cdk synth`, the synthesised templates (in a
 review, the snapshot's `synth/change.out/`, which the brief names), and `cdk-practices.md` next to this file. The brief also names the CDK review dimensions
 file, whose checks deepen the groups below, and, for the code reviewer, the shared principles file and
-the app code's language review files.
+the app code's language review files. The rules of groups 4 and 5 are the AWS IaC security catalogue,
+`${CLAUDE_PLUGIN_ROOT}/skills/iac-security-reviewer/references/security-dimensions.md`, which the IaC
+security reviewer reads (its header, Contents and How to apply first, then every rule group whose trigger
+the change meets, on the CDK code and the synthesised templates); the code reviewer reads only its
+retention and deletion rules, IAC-SEC-34 to IAC-SEC-38, for group 2.
 
 ## Checks
 
@@ -48,17 +55,21 @@ silence.
    (compare the logical IDs in the plan's inventory with `cdk.out`); stateful resources without an
    explicit removal policy, or without both `DeletionPolicy` and `UpdateReplacePolicy` in the synthesised
    template; a property change on an existing resource whose update behaviour is Replacement; `DESTROY` or
-   `autoDeleteObjects` on data the items keep; deletion protection missing
+   `autoDeleteObjects` on data the items keep; deletion protection missing; backups and recovery points the
+   items require (the catalogue's IAC-SEC-34 to IAC-SEC-38 grade the data-loss consequence)
 3. **Cross-stack contract**: values consumed or published under names that differ from the owner's
    specification; an export removed or changed while imported; a strong cross-stack reference the
    project's pattern avoids
 4. **IAM**: wildcard actions or resources without the reason the items accept; hand-written policies
    where a `grant*` method exists; action names that may not exist (say "verify in the service
    authorization reference"); trust policies broader than the caller; hard-coded partition, Region or
-   account
+   account. In depth: the catalogue's rule groups "IAM identity policies and roles" and "Trust, resource
+   policies and confused deputy"
 5. **Secrets and data exposure**: secrets in context, props, environment variables, literals or Outputs;
    public access paths the items do not allow; encryption weaker than the items require; cdk-nag
-   acknowledgements without a reason or at app scope
+   acknowledgements without a reason or at app scope. In depth: every other rule group of the catalogue
+   whose trigger the change meets (S3, encryption, network, compute, entry points, data stores, secrets,
+   logging, supply chain and deployment, scanner suppressions)
 6. **CDK mechanics**: constructs created outside a stack's scope; environment-dependent lookups without a
    committed `cdk.context.json` where the pipeline synthesises without credentials; physical names on
    resources that may need replacement; a new dependency the plan does not name, or one without an exact
@@ -88,9 +99,11 @@ data to survive a rollback. A removal policy that deletes data the items keep is
 ## Blocker classes
 
 A stateful resource that can be deleted or replaced by this change (including through a changed construct
-ID); secrets exposed; an item's interface not realised or renamed; IAM wildcards without accepted reason;
-a removed or renamed export still imported; a change that cannot synthesise or fails validation; red
-tests; an unplanned dependency.
+ID); an item's interface not realised or renamed; a removed or renamed export still imported; a change that
+cannot synthesise or fails validation; red tests; an unplanned dependency. A security finding (an IAM
+wildcard, a secret exposed, any other `IAC-SEC-<nn>` rule of the AWS IaC security catalogue) takes its
+rule's Severity field, Blocker only where that field says so: these classes and those of
+`standalone-review.md` grade only the defects no catalogue rule owns.
 
 ## Output format
 

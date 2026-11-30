@@ -30,8 +30,11 @@ state file to decide whether those checks can decide. The gate protects this fil
                                alone, as core/scripts/dependency-audit.py locates them
     state_name_roots()         the state directories a shell command may not even name (the gate's, the
                                isolation hook's under both roots, the activation records)
-    state_write_roots()        those plus the snapshot roots (and the HOME one), timing_dir() and
-                               dependency_audit_dirs(): never written by a tool call while the gate is registered
+    iac_scan_dirs()            the raw scanner output of core/scripts/iac-scan.py (Checkov and cfn-guard):
+                               ~/.local/state/implement-from-spec/iac-scan, from HOME alone
+    state_write_roots()        those plus the snapshot roots (and the HOME one), timing_dir(),
+                               dependency_audit_dirs() and iac_scan_dirs(): never written by a tool call while the
+                               gate is registered
     skill_parts(value)         (namespace, name) of a Skill call's `skill` input, read the one way the gate, the
                                dispatcher and the isolation hook share (whitespace and leading "/" dropped)
     may_exist(path)            False only when lstat says the path is absent (ENOENT, ENOTDIR); a path that
@@ -202,6 +205,14 @@ def dependency_audit_dirs():
     return [os.path.join(home_state(), "advisories"), os.path.join(home_state(), "dependency-audit")]
 
 
+def iac_scan_dirs():
+    """The raw output directory of core/scripts/iac-scan.py's scanner runs (Checkov and cfn-guard), located as the
+    script locates it (its log_paths, under the shared state_home), from HOME alone. Only the script writes it, from
+    its own process; a tool call that rewrote a kept log could make the evidence a user digs into after a scan say
+    something the scanner never printed. A write root, not a name root: a command may still read the logs."""
+    return [os.path.join(home_state(), "iac-scan")]
+
+
 def state_name_roots():
     """The directories no shell command of a gated session may name (only the hooks read and write them)."""
     return sorted({gate_state_dir(), os.path.realpath(active_dir())} | set(isolation_state_dirs()))
@@ -209,11 +220,11 @@ def state_name_roots():
 
 def state_write_roots():
     """The directories no tool call of a gated session may write, remove or replace: state_name_roots(), the
-    review snapshots and the dependency audit's directories (written only by the plugin's scripts, from their
-    own processes, which the gate does not see) and the timing log."""
+    review snapshots, the dependency audit's directories and the IaC scans' raw output (written only by the
+    plugin's scripts, from their own processes, which the gate does not see) and the timing log."""
     return sorted(set(state_name_roots()) | set(snapshot_roots()) | {
         os.path.realpath(os.path.join(home_state(), "review-snapshots")), os.path.realpath(timing_dir())} |
-        {os.path.realpath(d) for d in dependency_audit_dirs()})
+        {os.path.realpath(d) for d in dependency_audit_dirs() + iac_scan_dirs()})
 
 
 def timing_dir():

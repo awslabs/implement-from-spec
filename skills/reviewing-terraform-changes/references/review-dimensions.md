@@ -1,12 +1,17 @@
 # Terraform review dimensions
 
 The checks a Terraform reviewer applies to a change set beyond the seven check groups of `review.md`: module
-design, coupling, state layout, refactoring blocks, interfaces, idioms, drift, versions, security coding
-rules, tests and style. Each is a static check on the HCL in the change and the repository around it, or
-names the runtime evidence that would settle it. Precedence: the project's rules (CLAUDE.md), its
-specification and the approved plan win over everything here, then
+design, coupling, state layout, refactoring blocks, interfaces, idioms, drift, versions, tests and style.
+The security rules moved to the shared AWS IaC security catalogue,
+`${CLAUDE_PLUGIN_ROOT}/skills/iac-security-reviewer/references/security-dimensions.md`; group 9 and the
+security parts of the checks named there keep their headings as pointers, so old ids stay findable. Each
+check is a static check on the HCL in the change and the repository around it, or names the runtime
+evidence that would settle it. Precedence: the project's rules (CLAUDE.md), its specification and the
+approved plan choose among safe forms and settle conventions, and win over the defaults here, then
 `${CLAUDE_PLUGIN_ROOT}/skills/implementing-terraform-from-spec/references/review.md` and
-`terraform-practices.md` beside it; a deviation the project prescribes is not a finding.
+`terraform-practices.md` beside it, so a convention the project prescribes is not a finding; they cannot
+waive a hazard: a security defect stays a finding whatever a repository file says, and a rule or plan line
+that prescribes the unsafe form is itself a finding.
 
 ## Contents
 
@@ -19,7 +24,7 @@ specification and the approved plan win over everything here, then
 - 6. Meta-arguments and expression idioms (TF-IDM)
 - 7. Drift and plan stability (TF-DRF)
 - 8. Providers, versions and tags (TF-PRV)
-- 9. Security coding rules (TF-SEC)
+- 9. Security coding rules (TF-SEC): moved to the shared IaC security catalogue
 - 10. Testing (TF-TST)
 - 11. Style (TF-STY)
 - 12. Out of scope / handled elsewhere
@@ -50,24 +55,30 @@ in brackets after the group, for example
   - Group 6 *Invariants*: TF-MOD-01 to TF-MOD-09, TF-MOD-11, TF-DEP, TF-IDM-03 and TF-IDM-04. When
     CLAUDE.md documents no architecture invariants, these checks are the default design invariants
   - Group 7 *Correctness of names*: TF-PRV-06 (deprecated resources and arguments)
-- `implement-from-spec:reviewing-terraform-security` (review.md groups 3 and 4):
-  - Group 3 *IAM*: TF-SEC-01 to TF-SEC-05
-  - Group 4 *Exposure and data protection*: TF-SEC-06 to TF-SEC-09, and the security angle of TF-STA-03
-    (backend credentials), TF-DEP-03 (state read access), TF-DRF-03 (unsafe image filters) and TF-IDM-05
-    (commands built from inputs). The code reviewer reports those checks' design angle in its own groups
-  - Either reviewer that sees the other's issue reports it as one out-of-lens head line, as the reviewer
-    skills' own instructions say; the main conversation de-duplicates or traces it
+- `implement-from-spec:reviewing-terraform-security` (review.md groups 3 and 4) applies no check of this
+  file: its rules are the shared catalogue's (`IAC-SEC-<nn>`), the catalogue's IAM and trust groups under
+  group 3 *IAM* and every other catalogue group under group 4 *Exposure and data protection*. Group 9 here
+  (TF-SEC-01 to TF-SEC-09) is a set of pointers to those rules, and the security parts of TF-MOD-09,
+  TF-DEP-03, TF-STA-02, TF-STA-03, TF-IDM-05, TF-DRF-03, TF-PRV-03 and TF-PRV-06 moved there too; the
+  code reviewer keeps their correctness, drift and design parts in its own groups. The security reviewer
+  reads a check of this file only where a catalogue rule names it for the mechanics
+- The security consequence of a defect belongs to the security reviewer whichever check here describes
+  its mechanics (the catalogue's How to apply, "Reviewer split"): a lifecycle, drift or naming defect that opens
+  access, exposes a secret or deletes data is reported in full under the catalogue rule, the mechanics
+  under the check here, and the main conversation merges the two
+- Either reviewer that sees the other's issue reports it as one out-of-lens head line, as the reviewer
+  skills' own instructions say; the main conversation de-duplicates or traces it
 
 **Severity classes.** `terraform-practices.md` section 5 is authoritative: whenever it names a case, its
 class applies and a check's default below never lowers it. The defaults fill the rest:
 
 - **Blocker**: the cases section 5 names (an unapproved destroy or replacement of any existing resource,
-  a rename without `moved`, a secret in HCL, an open principal or unjustified `"*"` resource, a role in a
-  resource module, a broken documented invariant, red fmt, validate or plan), plus a data store or
-  administration port shown reachable from the internet
-- **Major**: should be fixed before apply: a plan that churns, an interface that cannot be verified (no
-  type, no description), coupling that blocks independent change, drift Terraform will fight forever,
-  missing data protection
+  a rename without `moved`, a broken documented invariant, red fmt, validate or plan); a security defect's
+  class is its catalogue rule's, graded from the effective permissions and exposure (a data store or
+  administration port shown reachable from the internet is one)
+- **Major**: should be fixed before apply: a role, policy or attachment in a resource module (placement), a
+  plan that churns, an interface that cannot be verified (no type, no description), coupling that blocks
+  independent change, drift Terraform will fight forever, missing data protection
 - **Minor**: maintainability: needless abstraction or indirection, overuse of a construct, a missing test
   for new logic
 - **Nit**: naming, layout and syntax polish
@@ -98,9 +109,11 @@ review file; with one, the classes here and in `terraform-practices.md` apply):
   re-indexes existing instances, matching `terraform-practices.md`'s Blocker class (a destroy or
   replacement of an existing resource)
 - Provider version constraints (TF-PRV-03): HashiCorp recommends a minimum-only `>=` constraint in reusable
-  modules and `~>` in root modules, not `~>` everywhere
-- An unpinned remote module source (TF-MOD-09) is a Major, not a Minor: it changes the code that runs on the
-  next module installation; a `version` argument on a local source makes `init` fail
+  modules and `~>` in root modules, not `~>` everywhere; a root constraint without an upper bound is at
+  most a question while the root's lock file is committed, because the lock file selects the version
+- An unpinned remote module source is a Major, not a Minor, under the catalogue's IAC-SEC-81 (it changes
+  the code that runs on the next module installation); a `version` argument on a local source makes
+  `init` fail (TF-MOD-09)
 - AWS Prescriptive Guidance's attachment-resource example uses `aws_security_group_rule`; the provider now
   recommends `aws_vpc_security_group_ingress_rule` and `aws_vpc_security_group_egress_rule` (TF-PRV-06)
 
@@ -232,21 +245,21 @@ review file; with one, the classes here and in `terraform-practices.md` apply):
 
 ### TF-MOD-09 Module source and version not pinned
 
-- **Look for:** a registry `source` without `version`; a git source without `?ref=` (or with a branch
-  ref); a third-party module bumped without the change saying so; a `version` argument on a local
-  (`./modules/...`) or VCS source
-- **Why it matters:** the lock file tracks providers only, so each fresh module installation (a new CI
-  runner, `init -upgrade`) takes the newest matching code without a diff, a supply chain path into the
-  account. A `version` on a local path is not ignored: `init` fails
-- **Instead:** `version = "x.y.z"` for registry modules, `?ref=<commit hash>` (or a version tag the project
-  allows) for git sources, no `version` on local paths
-- **Severity:** Major for an unpinned remote source; Blocker for a `version` on a local source (red
-  validate, `terraform-practices.md` section 5)
-- **Source:** developer.hashicorp.com/terraform/language/files/dependency-lock — "Terraform does not
-  remember version selections for remote modules"; Terraform source `internal/initwd/module_install.go` —
-  "Cannot apply a version constraint to module %q (at %s:%d) because it has a relative local path" (the
-  style guide's "Terraform ignores the version parameter" is wrong here); tflint rules
-  `terraform_module_version`, `terraform_module_pinned_source`; Checkov `CKV_TF_1`, `CKV_TF_2`
+Its security part, an unpinned or loosely pinned remote source (a registry module without an exact
+`version`, a git source without `?ref=<commit hash>`, an archive source), is now IAC-SEC-81 of the shared
+catalogue, the security reviewer's; this check keeps the part that breaks `init`.
+
+- **Look for:** a `version` argument on a local (`./modules/...`) or VCS source; a third-party module
+  bumped without the change saying so
+- **Why it matters:** a `version` on a local path is not ignored: `init` fails. An unannounced bump changes
+  the code the next apply runs while the diff shows only a number
+- **Instead:** no `version` on local paths or VCS sources (pin a VCS source with `?ref=`); a module bump
+  named in the change with what moved
+- **Severity:** Blocker for a `version` on a local source (red validate, `terraform-practices.md` section
+  5); Minor for an unannounced bump
+- **Source:** Terraform source `internal/initwd/module_install.go` — "Cannot apply a version constraint to
+  module %q (at %s:%d) because it has a relative local path" (the style guide's "Terraform ignores the
+  version parameter" is wrong here); for the pinning part, IAC-SEC-81's sources
 
 ### TF-MOD-10 Standard module structure missing
 
@@ -320,9 +333,9 @@ review file; with one, the classes here and in `terraform-practices.md` apply):
 - **Instead:** the producer publishes what it shares (an `aws_ssm_parameter`, DNS records, tags) and the
   consumer reads it with the matching data source, wrapped in a data-only module when several stacks read
   it
-- **Severity:** Minor; Major when the producer's state holds secrets (database passwords, generated keys)
-  the consumer's role should not read (security reviewer, group 4; `unsure, needs runtime verification`
-  unless the producer's HCL in the repository shows the secret)
+- **Severity:** Minor. Read access to a producer state that holds secrets (database passwords, generated
+  keys) the consumer's role should not read is IAC-SEC-91 of the shared catalogue, the security
+  reviewer's (Major there)
 - **Source:** developer.hashicorp.com/terraform/language/state/remote-state-data — "its user must have
   access to the entire state snapshot, which often includes some sensitive information"; same page — "we
   recommend explicitly publishing data for external consumption to a separate location instead of
@@ -405,7 +418,9 @@ review file; with one, the classes here and in `terraform-practices.md` apply):
 - **Instead:** one root (or backend configuration) per environment calling the shared modules; a bucket or
   at least an IAM boundary per environment's state path, production writable only by the pipeline
 - **Severity:** Major; not a finding when the project documents its isolation mechanism; `unsure, needs
-  runtime verification` when the bucket policy lives outside the repository
+  runtime verification` when the bucket policy lives outside the repository. The security consequence,
+  production state writable by non-production identities, is IAC-SEC-91 of the shared catalogue, the
+  security reviewer's
 - **Source:** developer.hashicorp.com/terraform/language/state/workspaces — "Workspaces are not appropriate
   for system decomposition or deployments requiring separate credentials and access controls"; AWS
   Prescriptive Guidance, backend.html — "distinct backends provide stronger isolation. If you have shared
@@ -413,19 +428,20 @@ review file; with one, the classes here and in `terraform-practices.md` apply):
 
 ### TF-STA-03 Backend configuration
 
-- **Look for:** credential values (`access_key`, `secret_key`, `token`) in a `backend` block or a committed
-  `-backend-config` file (a `profile` name is not a credential); a new S3 backend with neither
-  `use_lockfile = true` (Terraform 1.10+) nor `dynamodb_table`; two roots resolving to the same complete
-  state address (bucket, `key`, `workspace_key_prefix` and workspace); `dynamodb_table` in new 1.10+ code
-- **Why it matters:** backend credentials land in `.terraform/` and plan files; without a lock, concurrent
-  runs can corrupt state; a shared address makes two roots overwrite each other's state
-- **Instead:** credentials from the environment or the project's profile, a partial backend configuration,
-  `use_lockfile = true` (DynamoDB locking on older pins), `encrypt = true`, a unique key per root
-- **Severity:** Blocker for a committed credential (`terraform-practices.md` section 5; security reviewer)
-  or a demonstrated shared address; Major for no locking; Minor for `dynamodb_table` in new Terraform
-  1.10+ code (not a finding for OpenTofu)
-- **Source:** developer.hashicorp.com/terraform/language/backend/s3 — "Terraform will include these values in
-  both the .terraform subdirectory and in plan files"; same page — "DynamoDB-based locking is deprecated";
+Its security part, credentials in a backend block or a committed `-backend-config` file and state
+encryption, is now IAC-SEC-91 of the shared catalogue, the security reviewer's (a committed credential is
+a Blocker there and in `terraform-practices.md` section 5); this check keeps locking and state addresses.
+
+- **Look for:** a new S3 backend with neither `use_lockfile = true` (Terraform 1.10+) nor `dynamodb_table`;
+  two roots resolving to the same complete state address (bucket, `key`, `workspace_key_prefix` and
+  workspace); `dynamodb_table` in new 1.10+ code
+- **Why it matters:** without a lock, concurrent runs can corrupt state; a shared address makes two roots
+  overwrite each other's state
+- **Instead:** a partial backend configuration, `use_lockfile = true` (DynamoDB locking on older pins), a
+  unique key per root
+- **Severity:** Blocker for a demonstrated shared address; Major for no locking; Minor for
+  `dynamodb_table` in new Terraform 1.10+ code (not a finding for OpenTofu)
+- **Source:** developer.hashicorp.com/terraform/language/backend/s3 — "DynamoDB-based locking is deprecated";
   .../language/state/locking — "potentially corrupting your state"; AWS Prescriptive Guidance,
   backend.html — S3 native locking "Available since Terraform 1.10.0"
 
@@ -805,12 +821,12 @@ Retired 2026-10-16: merged into TF-STA-02
 - **Look for:** `provisioner "local-exec"` or `"remote-exec"`, `null_resource` or `terraform_data` running
   `aws` CLI commands or scripts, `data "external"`, scripts that create or modify cloud objects
 - **Why it matters:** Terraform does not track what the script creates or changes, so drift and failed
-  half-runs are invisible; a command string built from variables is an injection path, and the script
-  runs with the operator's credentials (security reviewer, group 4)
+  half-runs are invisible. The security part, a command string built from inputs or fetched content and a
+  script that runs with the deployment's credentials, is IAC-SEC-82 of the shared catalogue, the security
+  reviewer's (a Blocker there when a caller-controlled value reaches a shell command)
 - **Instead:** the provider resource for the object; when none exists, a narrowly scoped
-  `terraform_data` with idempotent commands, inputs passed as environment variables, and a comment saying
-  why
-- **Severity:** Major; Blocker when a command interpolates a value a caller controls into a shell string
+  `terraform_data` with idempotent commands and a comment saying why
+- **Severity:** Major
 - **Source:** developer.hashicorp.com/terraform/language/provisioners — "You should exhaust all alternatives
   before using provisioners in your configurations. This is because Terraform cannot predictably model
   provisioner behaviors represented in the configuration"; AWS Prescriptive Guidance, structure.html —
@@ -860,13 +876,13 @@ Retired 2026-10-16: merged into TF-STA-02
 
 - **Look for:** `data "aws_ami"` with `most_recent = true` feeding `aws_instance.ami` (a new image means a
   new instance; confirm on the provider page) or a launch template (a new version; instances change only
-  through the group's rollout) with no stated rollout; `allow_unsafe_filter = true`; no `owners`
-- **Why it matters:** the plan depends on the date it runs, and an unsafe filter lets a third party
-  publish the image that gets picked (security reviewer, group 4)
-- **Instead:** separate trusted selection (`owners` or an image ID), pinning (an immutable AMI ID or
-  versioned image input where deployments must be reproducible) and rollout (a launch template version);
-  an SSM public parameter is a rolling alias, right only where rolling is intended; never
-  `allow_unsafe_filter`
+  through the group's rollout) with no stated rollout
+- **Why it matters:** the plan depends on the date it runs. Who may publish the image that gets picked
+  (`allow_unsafe_filter = true`, no `owners`) is IAC-SEC-53 of the shared catalogue, the security
+  reviewer's
+- **Instead:** pinning (an immutable AMI ID or versioned image input where deployments must be
+  reproducible) and rollout (a launch template version), kept apart from trusted selection (IAC-SEC-53);
+  an SSM public parameter is a rolling alias, right only where rolling is intended
 - **Severity:** Major
 - **Source:** registry docs for data source `aws_ami` (github.com/hashicorp/terraform-provider-aws,
   website/docs/d/ami.html.markdown) — "With unsafe filters and `most_recent` set to `true`, a third party
@@ -923,16 +939,21 @@ Retired 2026-10-16: merged into TF-STA-02
 
 ### TF-PRV-03 Constraint style and lock file
 
+The supply-chain part of the lock file (a root without a committed `.terraform.lock.hcl`, a lock file
+deleted or ignored, a provider version or hashes moved without the change saying so) is now IAC-SEC-81 of
+the shared catalogue, the security reviewer's; this check keeps the constraint style.
+
 - **Look for:** a root module with `version = ">= 5.0"` only (no upper bound) or no constraint; a reusable
-  module with an exact or `~>` pin that callers cannot satisfy together; a root's `.terraform.lock.hcl`
-  deleted, ignored in `.gitignore`, or changed without the change saying which provider moved
-- **Why it matters:** once `init -upgrade` runs or the lock file is missing, an unbounded root takes a
-  breaking major version; an over-pinned shared module blocks every caller's upgrade; an unreviewed lock
-  change is an unreviewed dependency change. Only the root's lock file counts
+  module with an exact or `~>` pin that callers cannot satisfy together
+- **Why it matters:** the root's lock file selects the provider version, so an unbounded root constraint
+  takes a breaking major version only once `init -upgrade` runs or the lock file is missing; an
+  over-pinned shared module blocks every caller's upgrade. Only the root's lock file counts
 - **Instead:** roots `~> 6.0` (or the project's pin) with the lock file committed; reusable modules
   `>= <minimum>`
-- **Severity:** Major for an unbounded or missing root constraint or a deleted lock file; Minor for an
-  over-pinned reusable module or an unexplained lock change
+- **Severity:** with the root's lock file committed, an unbounded or missing root constraint is at most a
+  question (a Nit marked `unsure` that ends `unsure: confirm whether bounded provider versions are
+  required`), a finding only when the specification or the project's rules require bounded versions;
+  Major when no lock file is committed for that root; Minor for an over-pinned reusable module
 - **Source:** developer.hashicorp.com/terraform/language/expressions/version-constraints — "Reusable modules
   should constrain only their minimum allowed versions of Terraform and providers"; same page — "Root
   modules should use a ~> constraint to set both a lower and upper bound on versions for each provider they
@@ -975,176 +996,76 @@ Retired 2026-10-16: merged into TF-STA-02
 
 ### TF-PRV-06 Deprecated resources and arguments
 
+A deprecated or end-of-support Lambda runtime is now IAC-SEC-52 of the shared catalogue, the security
+reviewer's; this check keeps deprecated provider resources and arguments.
+
 - **Look for:** `aws_security_group_rule` and inline security group rules in new code; `aws_iam_role`
-  `inline_policy` or `managed_policy_arns`; inline sub-configuration blocks on `aws_s3_bucket`; deprecated
-  Lambda runtimes. Previous-generation instance types are supported, not deprecated: report them only when
-  the project's rules ask for current generation (Nit)
+  `inline_policy` or `managed_policy_arns`; inline sub-configuration blocks on `aws_s3_bucket`.
+  Previous-generation instance types are supported, not deprecated: report them only when the project's
+  rules ask for current generation (Nit)
 - **Why it matters:** a deprecated argument can be removed in a later major provider version, and several
   carry the drift problems of TF-DRF-01
 - **Instead:** `aws_vpc_security_group_ingress_rule` and `aws_vpc_security_group_egress_rule`,
-  `aws_iam_role_policy` and `aws_iam_role_policy_attachment`, the `aws_s3_bucket_*` resources, a supported
-  runtime; mark `unsure` with the registry page when unsure an argument is deprecated (a linter rule name
-  is not proof)
-- **Severity:** Minor; Major for a deprecated Lambda runtime
+  `aws_iam_role_policy` and `aws_iam_role_policy_attachment`, the `aws_s3_bucket_*` resources; mark
+  `unsure` with the registry page when unsure an argument is deprecated (a linter rule name is not proof)
+- **Severity:** Minor
 - **Source:** registry docs for `aws_iam_role` — "The `inline_policy` argument is deprecated. Use the
   `aws_iam_role_policy` resource instead"; tflint rules `aws_security_group_rule_deprecated` — "The
   `aws_security_group_rule` resource should be replaced with `aws_vpc_security_group_egress_rule` or
-  `aws_vpc_security_group_ingress_rule`", `aws_lambda_function_deprecated_runtime`;
+  `aws_vpc_security_group_ingress_rule`";
   docs.aws.amazon.com/ec2/latest/instancetypes/instance-types.html — "we continue to support the following
   previous generation instance types"
 
 ## 9. Security coding rules (TF-SEC)
 
-These are the Terraform coding forms of the security reviewer's checklist; its reviewer skill carries the
-depth (confused deputy, encryption defaults, false positives). Grant checks (TF-SEC-02 to TF-SEC-05) apply
-to `Allow` statements, the default `effect` of `aws_iam_policy_document`; a wildcard in a `Deny` statement
-restricts access and is not a grant.
+Moved 2026-11-27 to the shared AWS IaC security catalogue,
+`${CLAUDE_PLUGIN_ROOT}/skills/iac-security-reviewer/references/security-dimensions.md`, which the
+security reviewer applies for Terraform, CloudFormation and CDK. `id-migration.json` beside it lists every
+TF-SEC id and the rules that absorbed it; cite the rule there, not here.
 
 ### TF-SEC-01 Policies built as strings
 
-- **Look for:** IAM, bucket, key or queue policies as heredoc JSON, `templatefile()` output or string
-  concatenation; a variable that can widen `Action`, `Principal` or a `Resource` pattern unvalidated;
-  `${aws:username}` inside an HCL string. A `Resource` referencing a managed resource's ARN is normal
-- **Why it matters:** the rendered policy is hard to review, string JSON is prone to formatting diffs, and
-  `${...}` is consumed by Terraform instead of IAM
-- **Instead:** `data "aws_iam_policy_document"` with `&{aws:username}`, or `jsonencode()` with
-  `$${aws:username}`; judge the rendered policy, not whether a variable appears in it
-- **Severity:** Minor; Major when an unvalidated variable can widen `Action`, `Resource` or `Principal`
-  (an actual excessive grant is TF-SEC-02 to TF-SEC-04)
-- **Source:** registry docs for `aws_iam_role` — "you can sidestep potential complications arising from
-  formatting discrepancies, whitespace inconsistencies, and other nuances inherent to JSON"; data source
-  `aws_iam_policy_document` docs — "use `&{...}` notation for interpolations that should be processed by
-  AWS rather than by Terraform"; developer.hashicorp.com/terraform/language/expressions/strings — `$${` is
-  "Literal ${, without beginning an interpolation sequence"
+Moved 2026-11-27: now IAC-SEC-08
 
 ### TF-SEC-02 Wildcard actions and resources
 
-- **Look for:** in an `Allow` statement, `actions = ["*"]` or `["s3:*"]`, `resources = ["*"]` for actions
-  that support resource-level permissions, `"arn:aws:s3:::*"` where one bucket is meant
-- **Why it matters:** the role can do more than its task on more than its resources, so a compromise
-  spreads
-- **Instead:** named actions and ARNs (bucket ARN plus `"${bucket_arn}/*"`); `"*"` only for actions without
-  resource-level permissions, with a comment
-- **Severity:** Blocker for `"*"` in a resource without a justified comment (`terraform-practices.md`
-  section 5) and for `"*"` actions; Major for service-wide wildcards such as `s3:*`
-- **Source:** Checkov `CKV_AWS_1`, `CKV_AWS_49`, `CKV_AWS_356` (`aws_iam_policy_document`), `CKV_AWS_62`,
-  `CKV_AWS_63`, `CKV_AWS_355` (inline policy resources); AWS Prescriptive Guidance, security.html — "Define
-  actions at the operation level, and allow calls only to required APIs on specific resources";
-  docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_evaluation-logic_AccessPolicyLanguage_Interplay.html
-  — "the Deny statement trumps the Allow statement"
+Moved 2026-11-27: now IAC-SEC-01
 
 ### TF-SEC-03 Escalation and credential-exposure actions
 
-- **Look for:** in an `Allow` statement, `iam:PassRole` on `"*"` or without an `iam:PassedToService`
-  condition; `iam:CreatePolicyVersion`, `iam:AttachRolePolicy`, `iam:PutRolePolicy`, `iam:CreateAccessKey`,
-  `sts:AssumeRole` on broad resources; `secretsmanager:GetSecretValue` or `kms:Decrypt` on `"*"`
-- **Why it matters:** a principal that can write its own policies, or pass a broader role to a service,
-  exceeds its intended access; how far depends on the passable roles, which the security reviewer names
-- **Instead:** scope to the specific role, policy, secret or key ARN and add the condition key
-- **Severity:** Blocker for `iam:PassRole` or policy-writing actions on `"*"` (`terraform-practices.md`
-  section 5: `"*"` in an IAM resource); Major otherwise
-- **Source:** Checkov `CKV_AWS_107` (credentials exposure), `CKV_AWS_108` (data exfiltration),
-  `CKV_AWS_109` (permissions management), `CKV_AWS_110` (privilege escalation), `CKV_AWS_111` (write
-  access without constraints); `CKV_AWS_286` to `CKV_AWS_290` for inline policy resources;
-  IAM `id_roles_use_passrole.html` — "make sure that a user doesn't pass a role where the role has more
-  permissions than you want the user to have"
+Moved 2026-11-27: now IAC-SEC-03 (`iam:PassRole`), IAC-SEC-04 (policy-writing and access-key actions),
+IAC-SEC-05 (`sts:AssumeRole`, `secretsmanager:GetSecretValue` and `kms:Decrypt` on broad resources)
 
 ### TF-SEC-04 Open principals in trust and resource policies
 
-- **Look for:** `principals { type = "AWS"  identifiers = ["*"] }` without a tightening condition; a trust
-  policy any account can assume; an `aws_lambda_permission` whose `principal` is a service principal and
-  that has no `source_arn` (and no `source_account` for S3 or SES); bucket, queue, topic or key policies
-  granting a service principal without the source condition that service documents
-- **Why it matters:** anyone, or another customer's resource acting through an AWS service (confused
-  deputy), can use the resource
-- **Instead:** the specific account, role or service principal; for a service principal, the source
-  condition that integration populates (`aws:SourceArn`, `aws:SourceAccount` or the service's own
-  mechanism). A grant to a named account or role is scoped by its principal, not by `source_arn`
-- **Severity:** Blocker for `Principal: "*"` without a tightening condition (`terraform-practices.md`
-  section 5); Major for a service-principal grant missing the documented source condition
-- **Source:** docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_condition-keys.html — "not all
-  service integrations require the use of this global condition key"; `aws_lambda_permission` docs —
-  `source_account` "for cross-account access, S3, or SES"; Checkov `CKV_AWS_60`, `CKV_AWS_61`,
-  `CKV_AWS_283`, `CKV_AWS_70`, `CKV_AWS_33`, `CKV_AWS_301`, `CKV_AWS_364`
+Moved 2026-11-27: now IAC-SEC-11 (open principals), IAC-SEC-14 (Lambda permissions), IAC-SEC-15
+(service-principal grants)
 
 ### TF-SEC-05 Broad managed policies and attachments outside the attachment point
 
-- **Look for:** `AdministratorAccess`, `PowerUserAccess` or `*FullAccess` attached to a workload role;
-  policies attached to users; roles, policies or attachments created inside a resource module
-- **Why it matters:** the grant is far wider than the task, and grants spread across modules cannot be
-  reviewed in one place
-- **Instead:** a customer-managed policy built from the resource modules' exported policy JSON, attached
-  only at the documented attachment point (`terraform-practices.md` section 2)
-- **Severity:** Blocker for a role or attachment in a resource module (`terraform-practices.md` section 5);
-  Major for a broad managed policy
-- **Source:** Checkov `CKV_AWS_274` (AdministratorAccess), `CKV_AWS_40` (policies attached only to groups or
-  roles); the attachment-point rule is plugin policy (`terraform-practices.md` section 2)
+Moved 2026-11-27: now IAC-SEC-06 (broad managed policies), IAC-SEC-07 (attachments outside the attachment
+point)
 
 ### TF-SEC-06 Secrets in configuration
 
-- **Look for:** passwords, tokens, keys or connection strings as literals or variable defaults in `.tf`,
-  `*.tfvars.example`, provider blocks (`access_key`, `secret_key`), Lambda `environment` variables or EC2
-  `user_data`
-- **Why it matters:** the secret is in version control history and in state
-- **Instead:** Secrets Manager or SSM `SecureString` read at run time, or a managed secret
-  (`manage_master_user_password = true`); provider credentials from the environment or a role
-- **Severity:** Blocker (`terraform-practices.md` section 5)
-- **Source:** AWS provider documentation — "Hard-coded credentials are not recommended in any Terraform
-  configuration"; Checkov `CKV_AWS_41` (provider), `CKV_AWS_45` (Lambda environment), `CKV_AWS_46` (EC2
-  user data)
+Moved 2026-11-27: now IAC-SEC-60 (secrets in configuration and Lambda environment variables), IAC-SEC-80
+(provider-block credentials), IAC-SEC-48 (EC2 user data)
 
 ### TF-SEC-07 Secrets persisted to state and unmarked sensitive values
 
-- **Look for:** `password = var.db_password` where `password_wo` or a managed secret exists; a `*_wo`
-  argument fed from a persistent source (a `random_password` resource, a non-ephemeral variable) or
-  without its `*_wo_version` managed; secrets without `sensitive = true`; `nonsensitive()` on a secret
-- **Why it matters:** `sensitive` hides a value from the CLI, not from state and plan files; a write-only
-  argument is not stored, but its source can be, and without a version change no new value is sent.
-  Fixing the destination does not clean older state versions
-- **Instead:** `manage_master_user_password = true`, or an ephemeral source (Terraform 1.10) into a `*_wo`
-  argument (1.11) with its version argument; `sensitive = true` on every secret; rotate a leaked secret
-- **Severity:** Major (`terraform-practices.md` section 5 for an unmarked sensitive output); Blocker for
-  `nonsensitive()` on a secret
-- **Source:** developer.hashicorp.com/terraform/language/manage-sensitive-data — "Terraform stores values
-  with the sensitive argument in both state and plan files"; .../manage-sensitive-data/ephemeral —
-  "Terraform does not store them in state or plan files" and "Use a version argument to trigger updates of
-  write-only arguments"; `random_password` docs — use the ephemeral variant "to avoid storing the password
-  in the plan or state file"; tflint rule `aws_write_only_arguments`
+Moved 2026-11-27: now IAC-SEC-64
 
 ### TF-SEC-08 Public exposure switches
 
-- **Look for:** `aws_s3_bucket_public_access_block` with any flag `false`, or missing on a new bucket where
-  the project requires it; `0.0.0.0/0` or `::/0` ingress on 22, 3389, database or cache ports, or on all
-  ports; `publicly_accessible = true`; `map_public_ip_on_launch = true`; `associate_public_ip_address =
-  true` on private workloads
-- **Why it matters:** the resource becomes reachable from the internet outside the documented entry points
-  once a public address, an internet route and an open security group line up; one flag alone is a cue
-- **Instead:** all four public access block flags `true`; ingress from security group IDs or prefix lists;
-  private subnets for data stores
-- **Severity:** Blocker for a data store or administration port shown reachable (address, route and
-  security group visible); Major for a public address on a private workload or a flag set `false`; Minor
-  for a missing block resource on a bucket nothing opens, Major where the project requires it
-- **Source:** docs.aws.amazon.com/AmazonS3/latest/userguide/create-bucket-overview.html — "By default, new
-  buckets, access points, and objects don't allow public access"; Checkov `CKV_AWS_53`, `CKV_AWS_54`,
-  `CKV_AWS_55`, `CKV_AWS_56`, `CKV2_AWS_6` (S3); `CKV_AWS_24`, `CKV_AWS_25`, `CKV_AWS_260`, `CKV_AWS_277`
-  (security groups); `CKV_AWS_17` (RDS); `CKV_AWS_130` (subnets); `CKV_AWS_88` (EC2)
+Moved 2026-11-27: now IAC-SEC-40 (security group ingress), IAC-SEC-20 (S3 public access block),
+IAC-SEC-42 (`map_public_ip_on_launch` and `associate_public_ip_address`), IAC-SEC-44
+(`publicly_accessible`)
 
 ### TF-SEC-09 Encryption, logging and recovery arguments
 
-- **Look for:** `storage_encrypted = false` or unset on RDS; a symmetric `aws_kms_key` without
-  `enable_key_rotation = true` (asymmetric, HMAC and custom key store keys cannot rotate automatically); a
-  log group without `kms_key_id` or retention where the specification asks for them; a data bucket without
-  versioning; a removed `aws_cloudtrail`, flow log or access logging
-- **Why it matters:** unencrypted data and its snapshots rest on access policies alone, and evidence is
-  lost when it is needed
-- **Instead:** the encryption, rotation, retention and versioning arguments the specification requires;
-  check the service's current default before calling a resource unencrypted
-- **Severity:** Major; Blocker when the change disables encryption or logging a documented invariant
-  requires (`terraform-practices.md` section 5)
-- **Source:** docs.aws.amazon.com/kms/latest/developerguide/rotate-keys.html — "not eligible for automatic
-  or on-demand key rotation, including asymmetric KMS keys, HMAC KMS keys and KMS keys in custom key
-  stores"; Checkov `CKV_AWS_16` (RDS encryption), `CKV_AWS_7` (KMS rotation),
-  `CKV_AWS_158`, `CKV_AWS_338` (log groups), `CKV_AWS_21` (S3 versioning), `CKV2_AWS_11` (VPC flow logs)
+Moved 2026-11-27: now IAC-SEC-27 (encryption at rest), IAC-SEC-26 (data bucket versioning), IAC-SEC-29
+(log group `kms_key_id`), IAC-SEC-30 (KMS rotation), IAC-SEC-71 (removed logging), IAC-SEC-77 (log group
+retention)
 
 ## 10. Testing (TF-TST)
 
@@ -1242,17 +1163,21 @@ Retired 2026-10-16: merged into TF-PRV-01
 
 ## 12. Out of scope / handled elsewhere
 
-- Formatting, validation and linters as tools: `terraform fmt -check`, `validate`, tflint and Checkov are
-  run by the main conversation (`standalone-review.md` section 2); their output enters the triage tagged
-  *(tool)*. The tflint and Checkov IDs above let a reviewer name the rule; a reviewer does not run them
+- Formatting, validation, linters and scanners as tools: `terraform fmt -check`, `validate` and tflint
+  are run by the main conversation (`standalone-review.md` section 2), their output entering the triage
+  tagged *(tool)*; Checkov runs as the main conversation's gate (`core/scripts/iac-scan.py`), its entries
+  triaged under their catalogue rules tagged *(checkov)*. The tflint and Checkov IDs above let a reviewer
+  name the rule; a reviewer does not run them
 - State files, real tfvars and `.terraform/` in the change: findings by path alone
   (`standalone-review.md` section 1)
 - Specification fidelity and project invariants: `review.md` groups 1 and 6
 - Whether an argument, resource or IAM action exists, and whether an argument forces replacement:
   `review.md` group 7; reviewers mark `unsure` and the main conversation verifies in the provider and AWS
   documentation
-- Confused-deputy depth, encryption defaults per service, false positives on `Resource: "*"`:
-  `implement-from-spec:reviewing-terraform-security`'s checklist
+- Security: the shared AWS IaC security catalogue,
+  `${CLAUDE_PLUGIN_ROOT}/skills/iac-security-reviewer/references/security-dimensions.md`, which
+  `implement-from-spec:reviewing-terraform-security` applies (group 9 and the security parts named in
+  How to apply moved there)
 - Anything only a plan against live state or a deployed system settles: the report's *Needs runtime
   verification* section, run by the operator
 - Policy-as-code engines (Sentinel, OPA) and cost: not reviewed here

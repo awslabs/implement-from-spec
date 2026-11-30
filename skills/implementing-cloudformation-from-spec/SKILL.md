@@ -9,7 +9,7 @@ description: >-
   no specification yet (the first run derives one). Implements AWS CloudFormation templates (YAML stacks,
   Guard rules, tests) checked against the Template Reference: writes a code-free ai-planning/ plan, waits
   for "approve" (hook-enforced), builds in waves, validates with cfn-lint, cloudformation-validate,
-  cfn-guard and the template tests, checks change sets for replacements, and reviews with Claude and an
+  cfn-guard, Checkov and the template tests, checks change sets for replacements, and reviews with Claude and an
   external reviewer. Never deploys; a deploy request gets the operator's command and checks. Not for
   Terraform, CDK or SAM projects.
 when_to_use: >-
@@ -19,7 +19,7 @@ when_to_use: >-
   (a parameter-only change set, --use-previous-template). The skill still plans and asks for a fresh
   approve: nothing is written without a plan approved in this session.
 argument-hint: "<repo> <SPEC ids | specification file | ai-planning/feature.md>"
-compatibility: Claude Code 2.1.271+, 2.1.295+ recommended. python3 3.9+ and git on PATH. Validation uses the project's own validate entry point, else cfn-lint and cfn-guard (required) and cfn-validate (recommended) on PATH; the AWS CLI v2 for read-only change-set inspection. The aws-documentation MCP server, or WebFetch on docs.aws.amazon.com, for property and IAM facts. The external review stage runs the plugin's spec-external-review.py, which reads the plugin's external_review setting itself.
+compatibility: Claude Code 2.1.271+, 2.1.295+ recommended. python3 3.9+ and git on PATH. Validation uses the project's validate entry point, else cfn-lint and cfn-guard (required); cfn-validate and Checkov >=3.3.19,<3.5 are recommended. The AWS CLI v2 for read-only change-set inspection. The aws-documentation MCP server, or WebFetch on docs.aws.amazon.com, for property and IAM facts. The external review stage (spec-external-review.py) reads the plugin's external_review setting itself.
 ---
 
 # Implementing CloudFormation from specification items
@@ -108,8 +108,8 @@ CloudFormation implementation:
 - [ ] 3 Analysis gate: spec-trace plan and spec-layout check exit 0; self-review below passes (back to 2 on any failure)
 - [ ] 4 User replied "approve"
 - [ ] 5 Ledger created; specification written from the approved draft first, its documents synced in the last wave; shared files first; waves implemented, validation green after each wave
-- [ ] 6 Verification: each item exists/substantive/wired/proven; spec-trace code and spec-layout check exit 0; change-set check
-- [ ] 7 Docs synced; review (reviewing-cloudformation-changes, external stage per contract section 9); state line read; fix rounds (cap 2)
+- [ ] 6 Verification: each item exists/substantive/wired/proven; spec-trace code and spec-layout check exit 0; security baseline on a snapshot; change-set check
+- [ ] 7 Docs synced; review (reviewing-cloudformation-changes: Checkov scan, external stage per contract section 9); state line read; fix rounds (cap 2)
 - [ ] 8 Validation green on the last fixed tree; review snapshot still valid
 - [ ] 9 Report sent (contract section 11), nothing deployed
 ```
@@ -304,6 +304,8 @@ plan revokes the approval (contract section 5); only an amendment edits it. Clou
       cfn-guard validate --rules policies/guard --data infra --type CFNTemplate --show-summary fail
       <the project's template tests, for example pytest tests/template>
 
+  The plugin's security baseline is not among these per-wave commands: its script binds to a snapshot of
+  the tree, so section 6 runs it once on the verified tree (and the review again on its own snapshot).
   cfn-lint and cfn-guard are required; `cfn-validate` (AWS CloudFormation Validate) is recommended and
   adds offline schema checks and its own rules, and can run the project's Guard rules too
   (`--guard-rule-source`). A tool that is not installed is reported, not installed silently; installing it
@@ -322,6 +324,40 @@ stack is in the pipeline's stack order, its parameters are supplied by the param
 registry, and every value another stack reads is published under the name that stack reads. Fix a FAIL in
 the owned files (`test-uncited`: add the missing IDs to the test or fixture file), never by rewording the
 approved plan; only a FAIL the owned files cannot fix is an amendment (contract section 5).
+
+**Security baseline.** The plugin's Guard rules (`rules/security-baseline.guard`) run beside the project's
+rules, also when the project's validate entry point exists, because they are the plugin's check, not the
+project's. Pin the verified tree in a snapshot (outside the repository, written only by the plugin's
+script), then run the baseline on it over the templates the plan's tasks own, each command in the
+foreground with the Bash `timeout` at 600000:
+
+    python3 -I "${CLAUDE_PLUGIN_ROOT}/core/scripts/review-snapshot.py" create --repo <repo> \
+        --base <the ledger's baseline commit> --plan ai-planning/<slug>.plan
+    python3 -I "${CLAUDE_PLUGIN_ROOT}/core/scripts/iac-scan.py" guard --snapshot <the Snapshot directory it printed> \
+        --stack cloudformation --template <owned template> [--template <owned template> ...]
+
+`<the Snapshot directory it printed>` is the path of `create`'s `Snapshot directory:` line, without the
+` (unchanged, reused)` it adds when the tree matches an earlier snapshot. The script runs the baseline
+once per template on the candidate and on its baseline version, reads only
+cfn-guard's structured JSON, prints its status line first and then the report, and records its own gates
+on that snapshot. Never run `cfn-guard validate` with the baseline yourself and never read or parse its
+JSON: `references/security-baseline.md` gives the exit codes, the outcomes (a finding under its IAC-SEC
+id, an unknown, not run) and what an implementing skill does with each (sections 3 to 6):
+- A finding of *New in this change* or *Attribution unknown* on a resource the plan's tasks add or change:
+  a verification failure, fixed in the owned files like any other (contract section 5 when the fix lies
+  outside them), then a new snapshot and run, because the old snapshot no longer verifies (exit 3). Never
+  edit the rule file, add a `Metadata` `guard` `SuppressedRules` entry (it waives nothing) or change a
+  template only to make an unknown disappear
+- A *Pre-existing* entry, or one on a resource the plan does not touch: listed in the ledger's
+  `## Deferred` with its rule, template and logical ID; each unknown goes to the ledger's *Implementation
+  notes* with its rule, template and logical ID, so the review judges it
+- Not run or incomplete (exit 69): recorded in the ledger's *Implementation notes* with the status line,
+  and the remedy it names goes to the report; verification then stays incomplete, never blocked by it
+- Only the user accepts a finding, in the conversation: record the user's words in the ledger's
+  `## Deferred` with the finding's rule, template and logical ID, the triple the review's
+  `IAC-SEC-nn:<template>:<LogicalId>` acceptance names (an occurrence id is bound to this run's report). Never
+  pass `--accept` here: only the review takes the user's acceptance, on its own snapshot (section 8),
+  because this run's result does not carry over
 
 When the change updates an existing stack and a dev change set exists (the user created it, or asked for
 it by name), inspect it read-only and keep the JSON as evidence:
@@ -351,16 +387,23 @@ any edit after the review's snapshot invalidates it and its state. Then invoke t
 baseline commit>`), the plan path, the ledger path, the specification files in scope as context and the
 change-set JSON section 6 kept, when there is one. One preparation call
 (`core/scripts/review-prepare.py`) creates the review snapshot, classifies its risk, writes every
-reviewer's brief and settles the external stage; the review then dispatches the code reviewer and the IaC
-security reviewer (this skill's `references/review.md`) and every security hand-off the risk names in one
-message, with short prompts that point at the briefs. The external stage runs on every review, with this
-skill's `references/review-focus.md`: by the preparation when the setting is off, otherwise through a
+reviewer's brief, registers the Checkov and Guard security baseline gates and settles the external stage;
+the review then dispatches the code reviewer and the IaC
+security reviewer (this skill's `references/review.md`, with the shared AWS IaC security catalogue,
+`${CLAUDE_PLUGIN_ROOT}/skills/iac-security-reviewer/references/security-dimensions.md`, as the rules of
+groups 4 and 5 and its retention and deletion rules inside group 2) and every security hand-off the risk
+names in one message, with short prompts that point at the briefs. The external stage runs on every
+review, with this skill's `references/review-focus.md`: by the preparation when the setting is off, otherwise through a
 generic subagent loading `implement-from-spec:running-external-review` in the same message. The script
 reads the plugin's settings and prints an `External review:` status line, which goes into the report
 unquoted, character for character; a user who asks to keep the change away from the external reviewer
 gets `--external-review off` on the preparation call, which then runs the script itself and records the
-line. The review runs and records its quality gate against the snapshot and returns one verified report
-whose state block ends in the `ifs-review-state:` JSON line. Read that line, not the prose:
+line. The review runs and records its quality gate against the snapshot, runs the Guard security
+baseline and the Checkov scan (the `guard` and `scan` subcommands of `core/scripts/iac-scan.py` with
+`--snapshot <DIR> --stack cloudformation`, gates that record their own results; section 6's baseline result does not carry over) on the snapshot's
+templates and their baseline versions, with each failing Checkov check mapped to its catalogue rule by
+`core/scripts/iac_scan_map.json`, and returns one verified report whose state block ends in the
+`ifs-review-state:` JSON line. Read that line, not the prose:
 
 - **Complete** (`"recommendation":"No blocking findings"`, `"verification":"complete"`,
   `"approval_required":false`): go on to step 8
@@ -373,12 +416,26 @@ whose state block ends in the `ifs-review-state:` JSON line. Read that line, not
   fixing, list them and ask the user whether the approach itself should change. Reaching the cap is
   never a clean result
 - **Deferrals**: a Major stays open only with the user's agreement, recorded in the ledger's
-  `## Deferred`. A security Blocker or Major (groups 4 and 5, or a hand-off reviewer's) is deferred only
+  `## Deferred`. A security Blocker or Major (groups 4 and 5, a Checkov or security baseline finding, or a
+  hand-off reviewer's) is deferred only
   by the user in the conversation, recorded there with the user's words and the date; never defer one
   yourself. Any other Blocker is fixed, or the state stays Blocked
+- **A Checkov finding** (source `checkov`, under its catalogue rule) is fixed by the rule's Instead in
+  the resource the entry names (a property, a policy statement), inside the plan's *Owns*, never by a
+  `checkov:skip` comment, a `Metadata` skip or a `.checkov.yaml`: the gate counts a suppressed check as
+  failing, and the suppression is itself a finding under IAC-SEC-92. A Checkov fail keeps the review
+  Blocked until the fix shows in a fix round's scan or the user accepts the entry in the conversation, and
+  the reviewing skill then runs the scan again with that entry's occurrence id; never accept one yourself.
+  A fix outside the plan's *Owns* is an amendment (contract section 5)
+- **A security baseline finding** (source `guard baseline`, under its catalogue rule) is fixed the same
+  way, never by editing the rule file or a `Metadata` `guard` `SuppressedRules` entry (it waives nothing).
+  A baseline fail keeps the review Blocked until the fix shows in a fix round's run or the user accepts
+  that rule for that logical ID in that template in the conversation, and the reviewing skill then runs
+  the baseline again with `--accept` and the value its report prints after `to accept:`
+  (`IAC-SEC-nn@<hash>` or `IAC-SEC-nn:<template>:<LogicalId>`); never accept one yourself
 - **Verification incomplete** or **Approval required**: the reasons go into the report's Review state and
-  Status lines as the review gave them; the change is not reported complete, and the skill never gives
-  the human approval itself
+  Status lines as the review gave them (a Checkov scan that did not run, or whose coverage was partial, is
+  one); the change is not reported complete, and the skill never gives the human approval itself
 
 Verify each AWS claim in the Template Reference before acting on a finding; a finding left unfixed gets a
 stated reason.
@@ -388,7 +445,11 @@ stated reason.
 The last fix round re-ran section 5's validation on the tree it reviewed. Before the report, run
 `python3 -I "${CLAUDE_PLUGIN_ROOT}/core/scripts/review-snapshot.py" verify <the last review's snapshot directory>`;
 on exit 3 (an edit after the review), run one more round on the delta (it counts towards the cap) or
-report "verification incomplete (review snapshot invalidated: <paths>)". Report (contract section 11);
+report "verification incomplete (review snapshot invalidated: <paths>)". Report (contract section 11),
+with the security baseline's entry among the validation results and, after it, the Checkov entry, both
+as the last review's `Read-only checks:` line gives them, character for character
+(`references/security-baseline.md` section 9; section 6's run does not carry over, since the fix rounds
+re-run only section 5's validation), and the install remedy when either reads not run;
 the Review and Review state lines come from the JSON line, and Status is "implementation complete" only
 when the last review was complete and its snapshot is still valid. The report's *Next for the operator*
 names the pipeline run or the exact command that deploys the change, the pre-deploy check (the change set
@@ -405,10 +466,21 @@ the line.
 - `references/cloudformation-practices.md`: authoring rules, quotas, the LanguageExtensions and change-set
   traps, the validation toolchain; read in phase 1 and kept open
 - `references/review.md`: the Claude stage's checklist, Blocker and Major classes and output format, read by
-  the reviewers `reviewing-cloudformation-changes` dispatches
+  the reviewers `reviewing-cloudformation-changes` dispatches; the depth of its security groups is the
+  shared AWS IaC security catalogue,
+  `${CLAUDE_PLUGIN_ROOT}/skills/iac-security-reviewer/references/security-dimensions.md`, which the same
+  reviewers read
 - `references/review-focus.md`: what the external stage is told to look hardest at; edit it to steer it
 - `rules/change-set-replacement.guard` and `rules/change-set-replacement_tests.yaml`: the change-set
   check of section 6, with its unit tests (`cfn-guard test --rules-file ... --test-data ...`)
+- `rules/security-baseline.guard` and `rules/security-baseline_tests.yaml`: the plugin's security baseline
+  of section 6 (six catalogue rules, each with an unknown twin, and a Transform rule), with its unit
+  tests; `references/security-baseline.md` says how the CloudFormation and CDK skills run it and read its
+  result
+- `${CLAUDE_PLUGIN_ROOT}/core/scripts/iac-scan.py`: run, never read. `guard` is the security baseline,
+  run by section 6 and by the review on their snapshots; `scan` is the Checkov gate, run by the review on
+  its snapshot, whose status line this skill reads from the review's report.
+  `core/scripts/iac_scan_map.json` beside it maps each Checkov check to its catalogue rule
 - `gate_rules.json`: the gate's command rules for this skill (deploys, change sets, TaskCat and mutating
   AWS calls ask; `--use-previous-template` denied; installs ask)
 - `${CLAUDE_PLUGIN_ROOT}/core/scripts/spec-layout.py`: run (never read) to find the specification

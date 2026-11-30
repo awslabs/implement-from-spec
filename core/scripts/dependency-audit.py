@@ -4,7 +4,7 @@
 """
 dependency-audit.py — says, for the dependencies a Java or Python project resolves or locks, which match a
 known advisory, how severe, which fix the advisories report, and whether the change under review introduced
-them.
+them; and, for a Terraform configuration, which provider and module declarations break a supply-chain rule.
 
 Owner: the implement-from-spec plugin. Owns one thing: the dependency audit of a Java or Python review and its
 gate record `dependency-audit`. For Java the build tool lists the dependencies offline; for Python the lock and
@@ -34,14 +34,38 @@ pyproject.toml need python3 3.11 or later (tomllib); on an older interpreter a P
 (interpreter), while requirements files, Pipfile.lock and setup.cfg are read there, and the Java audit runs on
 python3 3.9 as before.
 
+Terraform. --ecosystem terraform audits a Terraform configuration; .tf and .tf.json files select it on their own
+only in a repository with no Maven or Gradle build file, no Java, Kotlin or Groovy source, no Python lock, pin or
+declaration file and no Python source in any directory, so a Java or Python review of a repository that also holds
+infrastructure is unchanged. It is static and has no advisory data (dependency_audit_terraform.py has its rules,
+limits and fail-closed categories): the provider requirements, module calls and .terraform.lock.hcl files are
+read as data by a structural parser, Terraform never runs and nothing is evaluated or downloaded. An entry names
+the rule IAC-DEP-nn a declaration breaks (in the advisory's place, with the
+entry's occurrence id as its alias, which --accept takes for that entry alone; the rule id accepts every entry of
+the rule) and its remedy; its line reads "- module <directory>; <coordinate> <version phrase> (<scope>); at: <file>
+> line <n> > <declaration>; rule: <id> (<occurrence id>) <class>: <title>; remedy: <what to do>". Its coverage reads "provider advisory coverage not available in this
+release; module vulnerability coverage not available", never as an absence of advisories. A Terraform coordinate is
+terraform:provider:<address> or terraform:module:<source> followed by its version phrase in a report, and
+terraform:provider:<address>[@<constraint>] or terraform:module:<source>[@<version>] as a check argument.
+
 Commands:
-    register --snapshot DIR
-        Called by review-prepare.py for a stack whose dispatch manifest lists the gate under required_gates.
+    register --snapshot DIR [--gate dependency-audit] [--ecosystem maven|pypi|terraform|maven,pypi [--for-stack cdk]]
+        Called by review-prepare.py (with --gate, which names this script's one gate) for a stack whose dispatch
+        manifest lists the gate under required_gates.
         Records the gate as not run, "pending: the audit has not run for this snapshot", and prints
         "Dependency audit: pending"; a review with no later result is therefore incomplete. With the audit
-        switched off by the user it records nothing and prints the off line.
+        switched off by the user it records nothing and prints the off line. With --ecosystem the recorded command
+        names it, and so does every later record of the gate. One ecosystem (a Terraform review: terraform): an
+        audit of the snapshot without --ecosystem audits that ecosystem, and one whose ecosystems leave it out
+        records not run ("registered ecosystem not audited"), never a pass of an audit that did not cover it. The
+        list maven,pypi (the Java, Python and CDK reviews: the ecosystems an application can be audited in; a list
+        never names terraform): the audit still selects its ecosystems from the files, and one that covers neither
+        (an app beside Terraform files audited as Terraform alone) records the same not run, so the app's
+        dependencies are never read as audited by another ecosystem's pass. --for-stack cdk (the CDK review) adds
+        that a PyPI part whose project declares no Python dependency does not meet the list either: a CDK app always
+        depends on aws-cdk-lib, so "no third-party Python dependency declared" would be false coverage of it.
     audit --snapshot DIR [--accept ID ...] [--profile ID ...] [--timeout SECONDS] [--total-timeout SECONDS]
-          [--cached-data] [--project-dir PATH] [--build-tool maven|gradle] [--ecosystem maven|pypi]
+          [--cached-data] [--project-dir PATH] [--build-tool maven|gradle] [--ecosystem ...] [--for-stack cdk]
         The review form. Verifies the snapshot, resolves the candidate (the working tree, or for a
         commit-range review the range's end commit written out from git), matches, compares with the base,
         attaches gates/dependency-audit-<n>.txt and input/dependency-audit-<n>.json (n is the attempt on
@@ -54,14 +78,19 @@ Commands:
         the audit is not run (time limit). --cached-data never contacts the server. --project-dir is the
         directory holding the build file when it is not the repository root. --build-tool names the build
         tool the project uses, which then resolves it alone; without it a pom.xml is resolved by Maven, Gradle
-        build files by Gradle, and a directory with both by both.
+        build files by Gradle, and a directory with both by both. --ecosystem names one ecosystem to audit alone;
+        the list maven,pypi (the form a registration with a list records, --snapshot only) selects from the
+        files as no --ecosystem does and records not run when the audit covers neither; --for-stack (--snapshot
+        only) is register's.
     audit --repo PATH [--base REV] [the options above]
         The same audit with no snapshot, report on standard output. Without --base nothing can be compared,
         so every entry is "attribution unknown" and counts against the result.
-    check GROUP:ARTIFACT:VERSION|pypi:NAME==VERSION ... [--cached-data]
+    check GROUP:ARTIFACT:VERSION|pypi:NAME==VERSION|terraform:provider:ADDRESS[@C]|terraform:module:SOURCE[@V] ...
+          [--cached-data]
         The plan-time form: matches the named coordinates or PyPI pins only, with no resolution, one line
         each, then the data line of each ecosystem named. It does not show that a version exists or is
-        maintained, and it cannot see transitive dependencies.
+        maintained, and it cannot see transitive dependencies. A Terraform coordinate is judged by the rules that
+        need no repository (a module's source form and version, a provider's source address).
     refresh [--ecosystem maven|pypi] [--from ZIP-OR-DIRECTORY]
         Downloads the advisory data of the ecosystem (default maven), or imports a local copy of its export,
         and prints the data line.
@@ -210,6 +239,8 @@ Usage:
     python3 -I <plugin-root>/core/scripts/dependency-audit.py audit --repo ~/src/app --base main
     python3 -I <plugin-root>/core/scripts/dependency-audit.py check org.yaml:snakeyaml:2.4
     python3 -I <plugin-root>/core/scripts/dependency-audit.py check pypi:requests==2.32.4
+    python3 -I <plugin-root>/core/scripts/dependency-audit.py check 'terraform:module:terraform-aws-modules/vpc/aws@6.0.1'
+    python3 -I <plugin-root>/core/scripts/dependency-audit.py audit --repo ~/src/infra --base main --ecosystem terraform
     python3 -I <plugin-root>/core/scripts/dependency-audit.py refresh
     python3 -I <plugin-root>/core/scripts/dependency-audit.py refresh --ecosystem pypi
     python3 -I <plugin-root>/core/scripts/dependency-audit.py refresh --from ~/Downloads/all.zip
@@ -232,6 +263,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import shutil
 import signal
 import subprocess  # nosec B404 - git and the project's build tool run as child processes, by design
@@ -292,9 +324,11 @@ def load_sibling(filename: str, module_name: str, directory: str = SCRIPTS_DIR, 
 
 
 # The ecosystem-neutral half of the audit (the advisory data and its store, matching, classes, attribution and
-# the reports) and the PyPI inventory, each loaded once by path; the PyPI module is given this same shared module.
+# the reports), the PyPI inventory and the Terraform audit, each loaded once by path; the PyPI and Terraform modules
+# are given this same shared module.
 osv = load_sibling("dependency_audit_osv.py", "ifs_dependency_audit_osv")
 pypi = load_sibling("dependency_audit_pypi.py", "ifs_dependency_audit_pypi", inject={"osv": osv})
+terraform = load_sibling("dependency_audit_terraform.py", "ifs_dependency_audit_terraform", inject={"osv": osv})
 # The shared names this script's own Maven and Gradle code and its commands call, bound once; every other shared
 # name is used as osv.<name>, tests included, so each has one binding and a patch of it reaches every caller.
 Stop, NotRun, RefreshFailed = osv.Stop, osv.NotRun, osv.RefreshFailed
@@ -2156,8 +2190,70 @@ def pypi_base(snap, ctx: dict) -> tuple:
     return pypi.base_occurrences(inventory["modules"]), inputs, text
 
 
+# ---------------------------------------------------------------- the Terraform side
+# The Terraform audit (dependency_audit_terraform.py) reads the same file sources as the PyPI side and runs nothing:
+# no advisory data, no store, no tool.
+TERRAFORM = terraform.TERRAFORM
+
+
+def terraform_tree(snap, ctx: dict, rev) -> tuple:
+    """(inventory, inputs) of the Terraform side of a working tree (rev None) or of a revision."""
+    files = pypi_files(snap, ctx, rev)
+    try:
+        where = shown(ctx["project_shown"]) if rev is None else f"{safe_path(ctx['project'] or '.')} of {rev[:12]}"
+        budget = terraform.Budget(deadline=ctx.get("deadline"))
+        return terraform.inventory(files, ctx["project"], where, budget), terraform.inputs(files, budget)
+    finally:
+        files.close()
+
+
+def terraform_base(snap, ctx: dict) -> tuple:
+    """(base findings or None, the base's inputs or None, what the report says about the base): the base revision's
+    own files read the same way. A base without Terraform files has none of the candidate's findings, which are then
+    the change's; a module directory the base could not read whole leaves its findings attribution unknown."""
+    rev = ctx["base"]
+    if rev is None:
+        return None, None, "none given (every entry is attribution unknown)"
+    try:
+        files = RevisionFiles(snap, ctx["root"], rev)
+        try:
+            if not terraform.selected(files, ctx["project"]):
+                return {}, {}, f"read from {rev[:12]}: no Terraform file there"
+            budget = terraform.Budget(deadline=ctx.get("deadline"))
+            inventory = terraform.inventory(files, ctx["project"], f"{safe_path(ctx['project'] or '.')} of "
+                                                                   f"{rev[:12]}", budget)
+            inputs = terraform.inputs(files, budget)
+        finally:
+            files.close()
+    except NotRun as exc:
+        return None, None, f"not read from {rev[:12]} ({exc.category}): every entry is attribution unknown"
+    unread = [m for m in inventory["modules"] if not m["complete"]]
+    text = f"read from {rev[:12]}" + (f"; {len(unread)} of its module directories not read whole, whose entries are "
+                                      "attribution unknown" if unread else "")
+    return terraform.base_occurrences(inventory["modules"]), inputs, text
+
+
 # ---------------------------------------------------------------- which ecosystems a project has
-ECOSYSTEM_CHOICES = {"maven": "Maven", "pypi": "PyPI"}  # the --ecosystem values
+ECOSYSTEM_CHOICES = {"maven": "Maven", "pypi": "PyPI", "terraform": "Terraform"}  # the --ecosystem values
+ECOSYSTEM_METAVAR = "{maven,pypi,terraform}|maven,pypi"
+ECOSYSTEMS = {"maven": MAVEN, "pypi": PYPI, "terraform": TERRAFORM}
+
+
+LIST_ECOSYSTEMS = ("maven", "pypi")  # the ecosystems a comma list may name: an application's
+FOR_STACKS = ("cdk",)  # the --for-stack values
+
+
+def ecosystem_value(value: str) -> str:
+    """--ecosystem: one of ECOSYSTEM_CHOICES, or a comma list of maven and pypi (an application's ecosystems, either of
+    which may hold its code), returned in ECOSYSTEM_CHOICES order so the recorded command reads the same whichever
+    order a caller wrote. terraform is never in a list: a list is met when any one of its ecosystems is audited, so a
+    list naming terraform would accept the Terraform-only audit the list exists to refuse."""
+    names = [v.strip() for v in value.split(",")]
+    allowed = LIST_ECOSYSTEMS if len(names) > 1 else tuple(ECOSYSTEM_CHOICES)
+    if any(n not in allowed for n in names) or len(set(names)) != len(names):
+        raise argparse.ArgumentTypeError(f"one of {', '.join(ECOSYSTEM_CHOICES)}, or the comma list "
+                                         f"{','.join(LIST_ECOSYSTEMS)}: {shown(value)!r}")
+    return ",".join(n for n in ECOSYSTEM_CHOICES if n in names)
 
 
 def java_build_files(snap, ctx: dict, rev) -> bool:
@@ -2172,6 +2268,17 @@ def java_build_files(snap, ctx: dict, rev) -> bool:
                for mode, _o, _s, path in list_tree(snap, ctx["root"], rev))
 
 
+JAVA_SOURCE_SUFFIXES = (".java", ".kt", ".groovy")
+
+
+def java_anywhere(files) -> bool:
+    """Whether any directory of the repository holds a Maven or Gradle build file or a Java, Kotlin or Groovy source:
+    a Java project, even one whose build lies below the project directory or uses another build tool, which the
+    Terraform audit must never stand in for."""
+    return any(posixpath.basename(p) in ("pom.xml", *GRADLE_BUILD_FILES) or p.endswith(JAVA_SOURCE_SUFFIXES)
+               for p in files.paths)
+
+
 def select_ecosystems(snap, ctx: dict) -> list:
     """The ecosystems an audit covers, as the files found decide, like the Maven and Gradle choice: Maven for its
     build files, PyPI for Python lock, pin or declaration files (pypi.selected), both when the project holds both,
@@ -2179,28 +2286,41 @@ def select_ecosystems(snap, ctx: dict) -> list:
     anywhere in the repository (pypi.undeclared) select PyPI too, whose part then passes with nothing to match.
     A project with neither is audited as a Java
     one, whose resolution then says what is missing. --build-tool, which is Maven's, makes it a Java project as
-    well, without leaving its Python files unread."""
+    well, without leaving its Python files unread. Terraform configuration files (.tf, .tf.json) select the
+    Terraform audit only in a repository with no Java or Python input anywhere (no Maven or Gradle build file and no
+    Java, Kotlin or Groovy source in any directory, no Python lock, pin or declaration file and no Python source), so
+    a Java or Python review of a repository that also holds infrastructure reads as it did before the Terraform audit
+    existed: a Lambda on the runtime's packages beside Terraform files is still a Python project with nothing
+    declared, and a Java build below the project directory still reads not run (no build file) with its remedy.
+    The Terraform skills name it with --ecosystem terraform. A comma list in --ecosystem is a constraint the caller
+    checks, not a choice: the files choose as they do without one."""
     chosen = ctx.get("ecosystem")
-    if chosen:
-        return [MAVEN if chosen == "maven" else PYPI]
+    if chosen and "," not in chosen:
+        return [ECOSYSTEMS[chosen]]
     rev = ctx["candidate"]
     try:
         java = ctx.get("build_tool") is not None or java_build_files(snap, ctx, rev)
         files = pypi_files(snap, ctx, rev)
     except NotRun:
         return [MAVEN]  # the revision cannot be read: the audit then says so, as its result
+    declared = undeclared = False
     try:
+        tf = bool(terraform.selected(files, ctx["project"]))
         budget = pypi_budget(ctx)
-        python = bool(pypi.selected(files, ctx["project"], budget) or pypi.undeclared(files, ctx["project"], budget))
+        declared = bool(pypi.selected(files, ctx["project"], budget))
+        undeclared = not declared and bool(pypi.undeclared(files, ctx["project"], budget))
     except NotRun:
-        python = True  # past the budget or the deadline: the PyPI side runs, and stops with the same reason
+        declared = True  # past the budget or the deadline: the PyPI side runs, and stops with the same reason
     finally:
         files.close()
+    python = declared or undeclared
+    if tf and not java and not python and not java_anywhere(files):
+        return [TERRAFORM]
     if python and java:
         return [MAVEN, PYPI]
     if python:
         return [PYPI]
-    ctx["nothing_found"] = True
+    ctx["nothing_found"] = "terraform" if tf else True
     return [MAVEN]
 
 
@@ -2217,6 +2337,12 @@ def run_side(snap, ctx: dict, ecosystem, store, side: dict) -> None:
         side["inputs"] = inputs
         base, base_inputs, base_text = resolve_base(snap, ctx)
         index = Index(dataset)
+    elif ecosystem is TERRAFORM:
+        # Rules over declarations, no advisory matching: no data is loaded, so none is downloaded or missing.
+        inventory, inputs = terraform_tree(snap, ctx, ctx["candidate"])
+        side["inputs"] = inputs
+        base, base_inputs, base_text = terraform_base(snap, ctx)
+        index = None
     else:
         inventory, inputs = pypi_tree(snap, ctx, ctx["candidate"], "candidate")
         side["inputs"] = inputs
@@ -2272,7 +2398,7 @@ def side_resolution(ctx: dict, side: dict) -> dict:
                       tools=[dict(i, path=shown(i["path"]), log=shown(i["log"])) if "path" in i else i
                              for i in inventory["tools"]])
     else:
-        record = {"ecosystem": "PyPI", "selection": inventory["selection"], "tools": []}
+        record = {"ecosystem": side["ecosystem"].name, "selection": inventory["selection"], "tools": []}
     modules = inventory["modules"]
     labels = [module_label(m["id"]) for m in modules] if side["ecosystem"] is MAVEN else \
         [safe_path(m["id"]) for m in modules]
@@ -2284,10 +2410,15 @@ def side_resolution(ctx: dict, side: dict) -> dict:
 
 def nothing_found(ctx: dict, exc):
     """The not-run of a project holding no build file of any ecosystem, naming both kinds of file."""
-    if ctx.get("nothing_found") and exc.category == "no build file" and not ctx.get("build_tool"):
+    if ctx.get("nothing_found") == "terraform" and exc.category == "no build file" and not ctx.get("build_tool"):
+        # Terraform files are there, kept out of a Java or Python project's audit: the 0.4.0 wording, which is true.
         return NotRun("no build file", f"no pom.xml, no Gradle build and no Python lock, pin or dependency "
                                        f"declaration file in {shown(ctx['project_shown'])}: name the directory that "
                                        "holds one with --project-dir")
+    if ctx.get("nothing_found") and exc.category == "no build file" and not ctx.get("build_tool"):
+        return NotRun("no build file", f"no pom.xml, no Gradle build, no Python lock, pin or dependency "
+                                       f"declaration file and no Terraform file in {shown(ctx['project_shown'])}: name "
+                                       "the directory that holds one with --project-dir")
     return exc
 
 
@@ -2308,7 +2439,7 @@ def run_audit(snap, ctx: dict, store: Store) -> dict:
             side = {"ecosystem": ecosystem}
             sides.append(side)
             try:
-                run_side(snap, ctx, ecosystem, stores[ecosystem.name], side)
+                run_side(snap, ctx, ecosystem, stores.get(ecosystem.name), side)  # Terraform has no store
             except NotRun as exc:
                 if len(ecosystems) == 1:
                     result["data"] = side.get("data")
@@ -2344,8 +2475,19 @@ def assemble(result: dict, ctx: dict, sides: list) -> None:
     result["inputs"]["candidate"] = {safe_path(p): digest for p, digest in sorted(candidate_inputs.items())}
     if base_inputs is not None:
         result["inputs"]["base"] = {safe_path(p): digest for p, digest in sorted(base_inputs.items())}
-    found = osv.evaluate_sides([(s["index"], s["inventory"]["modules"], s["base"]) for s in ran], ctx["accept"],
-                               deadline=ctx.get("deadline"))
+    advisory_sides = [s for s in ran if s["ecosystem"] is not TERRAFORM]
+    found = osv.evaluate_sides([(s["index"], s["inventory"]["modules"], s["base"]) for s in advisory_sides],
+                               ctx["accept"], deadline=ctx.get("deadline"))
+    # The Terraform side's entries are rule findings, attributed and accepted by its own module (an id it accepts is
+    # a rule id or an occurrence id), then merged into the same blocks in the same order.
+    for side in (s for s in ran if s["ecosystem"] is TERRAFORM):
+        rules = terraform.evaluate(side["inventory"]["modules"], side["base"], ctx["accept"], ctx.get("deadline"))
+        for key, entries in rules["blocks"].items():
+            found["blocks"][key] += entries
+            found["blocks"][key].sort(key=lambda e: (CLASS_ORDER[e["class"]], e["module"], e["coordinate"],
+                                                     e["version"]))
+        found["dependencies"] += rules["dependencies"]
+        found["unused_accepts"] = [a for a in found["unused_accepts"] if a.lower() not in rules["used"]]
     result["blocks"] = found["blocks"]
     result["counts"] = {"dependencies": found["dependencies"],
                         "modules": sum(len(s["inventory"]["modules"]) for s in ran)}
@@ -2379,7 +2521,15 @@ def assemble(result: dict, ctx: dict, sides: list) -> None:
         result["coverage_note"] = f"PyPI: {pypi.ABSENT}"
     elif not incomplete and any(s["inventory"].get("absent") for s in sides):
         result["coverage_note"] = pypi.ABSENT
-    if not data and not incomplete:
+    terraform_ran = any(s["ecosystem"] is TERRAFORM for s in ran)
+    if not incomplete and terraform_ran and data:
+        # never "no advisory": the Terraform audit has no advisory source, which a complete result says here when
+        # another ecosystem's data fills the data field, and in the data field otherwise
+        result["coverage_note"] = "; ".join(n for n in (result.get("coverage_note"), terraform.ABSENT_COVERAGE) if n)
+    if not data and terraform_ran:
+        result["data_note"] = f"not available ({terraform.ABSENT_COVERAGE})"
+        result["data_text"] = TERRAFORM.data_text
+    elif not data and not incomplete:
         result["data_note"] = "not needed (no package to match)"
     if incomplete:
         first = incomplete[0]
@@ -2446,13 +2596,117 @@ def exit_code(status: str) -> int:
     return {"pass": EXIT_OK, "fail": EXIT_FAIL}.get(status, EXIT_NOT_RUN)
 
 
-def audit_command_text(directory: str, result: dict, accept: list) -> str:
+# What a snapshot's gate was registered for (--ecosystem, one or a comma list, and --for-stack) travels in every command
+# its gate records, first after the subcommand so the recorded text (cut at the snapshot module's MAX_STATE_TEXT)
+# never loses it: the latest record is what the next audit of the snapshot reads it from (registered_options).
+REGISTRATION_OPTIONS = (("--ecosystem", "ecosystem"), ("--for-stack", "for_stack"))
+
+
+def snapshot_command(directory: str, registration=None) -> str:
+    words = "".join(f" {option} {(registration or {})[key]}" for option, key in REGISTRATION_OPTIONS
+                    if (registration or {}).get(key))
+    return f"dependency-audit.py audit{words} --snapshot {shown(directory)}"
+
+
+def registered_options(snap, directory: str, manifest: dict) -> dict:
+    """What the snapshot's dependency-audit gate was registered with ({"ecosystem": ..., "for_stack": ...}, the keys
+    given only), kept by every later record of the gate; empty when it was registered without either. A Terraform
+    review registers terraform, so an audit run without the flag audits Terraform and one that leaves Terraform out
+    never records a pass for that review (a Lambda's requirements.txt would otherwise select PyPI alone); the Java,
+    Python and CDK reviews register maven,pypi, so an audit that selects Terraform alone never does either
+    (unmet_ecosystems), and the CDK review also --for-stack cdk (app_undeclared). Records that do not verify are left
+    to record-gate, which refuses to extend them."""
+    records = snap.check_gates(directory, manifest["id"])
+    latest = None if records.problem else records.latest().get(GATE_NAME)
+    return recorded_options(latest["command"]) if latest else {}
+
+
+def recorded_options(command: str) -> dict:
+    """The registration options of a recorded command of this gate, read as an argument vector: this script's own
+    record (`dependency-audit.py audit [--ecosystem V] [--for-stack S] --snapshot DIR ...`) or the record
+    review-prepare.py writes when the registration itself failed (`python3 -I <path>/dependency-audit.py register
+    --gate dependency-audit [--ecosystem V] [--for-stack S] --snapshot DIR`). Only the words before --snapshot are
+    split: the directory is recorded as printed, not quoted. A value that is not a valid one reads as not given."""
+    head = command.split(" --snapshot ", 1)[0]
+    try:
+        words = shlex.split(head)
+    except ValueError:
+        return {}
+    at = next((n for n, word in enumerate(words) if posixpath.basename(word) == "dependency-audit.py"), None)
+    if at is None or words[at + 1:at + 2] not in (["audit"], ["register"]):
+        return {}
+    rest, found = words[at + 2:], {}
+    for option, key in REGISTRATION_OPTIONS:
+        if option in rest[:-1]:
+            value = rest[rest.index(option) + 1]
+            try:
+                found[key] = ecosystem_value(value) if key == "ecosystem" else for_stack_value(value)
+            except argparse.ArgumentTypeError:
+                pass
+    return found
+
+
+def for_stack_value(value: str) -> str:
+    if value not in FOR_STACKS:
+        raise argparse.ArgumentTypeError(f"one of {', '.join(FOR_STACKS)}: {shown(value)!r}")
+    return value
+
+
+def pypi_declared(snap, ctx: dict) -> bool:
+    """Whether the candidate's parsed Python declarations list a third-party package, from the PyPI side's own
+    inventory (the one the audit then matches), not from the presence of a recognised file: an empty or comments-only
+    requirements.txt declares nothing. Fail closed in doubt: an inventory that is incomplete (a file not read, not
+    parsed, past the budget) or that cannot be taken at all counts as declared, so the PyPI side runs and records the
+    not run its own problem gives, never a pass."""
+    try:
+        inventory, _inputs = pypi_tree(snap, ctx, ctx["candidate"], "candidate")
+    except NotRun:
+        return True
+    if inventory.get("absent"):
+        return False  # the resolver's explicit "no third-party Python dependency declared"
+    return not inventory.get("complete", False) or any(module["nodes"] for module in inventory["modules"])
+
+
+def app_undeclared(snap, ctx: dict, listed: str) -> bool:
+    """For a registration --for-stack cdk: whether the only listed ecosystem this audit covers is PyPI and the project
+    declares no Python dependency. The PyPI side then passes with nothing to match, which is right for a script on
+    the standard library or a Lambda on the runtime's packages (also when a requirements file is there but lists
+    nothing), but a CDK app always depends on aws-cdk-lib: its
+    dependencies are declared somewhere the audit does not read (package.json for a TypeScript app), so that pass would
+    claim coverage of an app it never audited."""
+    covered = [e for e in ctx["ecosystems"] if e in [ECOSYSTEMS[name] for name in listed.split(",")]]
+    return covered == [PYPI] and not pypi_declared(snap, ctx)
+
+
+def unmet_ecosystems(required: list, audited: list):
+    """The first of the required --ecosystem values (the registration's, the caller's) whose ecosystems this audit
+    leaves out, None when it covers each: one ecosystem must be audited, and of a comma list at least one, since a
+    list names the ecosystems any of which the project's own code can be audited in."""
+    return next((value for value in required
+                 if value and not any(ECOSYSTEMS[name] in audited for name in value.split(","))), None)
+
+
+def unmet_problem(directory: str, value: str, audited: list) -> list:
+    covers = named_list([e.name for e in audited])
+    names = [ECOSYSTEMS[name].name for name in value.split(",")]
+    if len(names) == 1:
+        return ["registered ecosystem not audited",
+                f"the gate was registered for {names[0]} and this audit covers {covers}: run "
+                f"`{snapshot_command(directory, {'ecosystem': value})}`"]
+    alternatives = "|".join(value.split(","))
+    return ["registered ecosystem not audited",
+            f"the gate was registered for {' or '.join(names)} and this audit covers {covers}, so the project's "
+            f"own dependencies are not audited: run `dependency-audit.py audit --ecosystem <{alternatives}> "
+            f"--snapshot {shown(directory)}` with the ecosystem its code is built in; code in any other ecosystem "
+            "has no dependency audit in this release"]
+
+
+def audit_command_text(directory: str, result: dict, accept: list, registration=None) -> str:
     accepted = "".join(f" --accept {a}" for a in sorted(accept))
-    return (f"dependency-audit.py audit --snapshot {shown(directory)}{accepted} "
-            f"(report gates/{GATE_NAME}-{result['attempt']}.txt)")
+    return f"{snapshot_command(directory, registration)}{accepted} (report gates/{GATE_NAME}-{result['attempt']}.txt)"
 
 
-def finish_snapshot_audit(snap, directory: str, result: dict, accept: list) -> int:
+def finish_snapshot_audit(snap, directory: str, result: dict, accept: list, registration=None) -> int:
     """Attaches both reports and only then records the gates: for a pass or a fail first its coverage
     (COVERAGE_GATE: pass when complete, not run with the category and remedy when partial), then the audit's
     own status, so an attempt stopped between the two leaves the audit pending, never a result without its
@@ -2461,7 +2715,7 @@ def finish_snapshot_audit(snap, directory: str, result: dict, accept: list) -> i
     if problem:
         result["status"], result["problem"] = "not-run", ["attachment failed", shown(problem)]
         result["status_line"] = status_line(result)
-    command = audit_command_text(directory, result, accept)
+    command = audit_command_text(directory, result, accept, registration)
     if result["status"] in ("pass", "fail"):
         partial = result.get("coverage") == "partial"
         code, said = record_gate(snap, directory, "not-run" if partial else "pass", command,
@@ -2505,7 +2759,9 @@ def cmd_register(args, snap) -> int:
     if setting.state == "off":
         print(off_line(setting.source))
         return EXIT_OK
-    command = f"dependency-audit.py audit --snapshot {shown(directory)}"
+    if args.for_stack and not args.ecosystem:
+        raise Stop(EXIT_USAGE, "--for-stack goes with --ecosystem: it says how the ecosystems named there are met")
+    command = snapshot_command(directory, {"ecosystem": args.ecosystem, "for_stack": args.for_stack})
     refused = setting.state == "refused"
     code, said = record_gate(snap, directory, "not-run", command,
                              f"{REFUSED}: {setting.source}" if refused else PENDING_REASON)
@@ -2576,14 +2832,21 @@ def cmd_audit(args, snap) -> int:
     ctx.update(snapshot_id=manifest["id"], base=manifest["base"])
     if manifest["mode"] == "range":
         ctx["candidate"] = manifest["source"]["to_commit"]
+    registration = registered_options(snap, directory, manifest)
+    if args.for_stack:
+        registration.setdefault("for_stack", args.for_stack)
+    registered = registration.get("ecosystem")
+    if registered and not ctx["ecosystem"]:
+        ctx["ecosystem"] = registered  # one ecosystem is audited alone; a list leaves the choice to the files
+    listed = registered or ctx["ecosystem"] or ",".join(LIST_ECOSYSTEMS)
     # This attempt supersedes any earlier result on the snapshot at once: an attempt that crashes or is killed
     # leaves the gate pending, never an earlier pass standing for a run that did not finish.
-    code, said = record_gate(snap, directory, "not-run", f"dependency-audit.py audit --snapshot {shown(directory)}",
-                             ATTEMPT_REASON)
+    code, said = record_gate(snap, directory, "not-run", snapshot_command(directory, registration), ATTEMPT_REASON)
     if code != EXIT_OK:
         print(not_run_line("gate not recorded", shown(said or f"record-gate exited {code}")))
         return EXIT_CHANGED if code == EXIT_CHANGED else EXIT_NOT_RUN
     ctx["ecosystems"] = select_ecosystems(snap, ctx) if manifest["mode"] != "diff-file" else [MAVEN]
+    unmet = unmet_ecosystems([registered, ctx["ecosystem"]], ctx["ecosystems"])
     uncovered = uncovered_inputs(snap, ctx, manifest)
     if setting.state == "refused":  # recorded, so the review is incomplete and says why
         result = dict(empty_result(manifest["id"]), problem=[REFUSED, setting.source])
@@ -2592,6 +2855,18 @@ def cmd_audit(args, snap) -> int:
         result = dict(empty_result(manifest["id"]),
                       problem=["pasted diff", "a pasted diff has no project to resolve: review a working tree or a "
                                               "commit range to audit its dependencies"])
+        result["status_line"] = status_line(result)
+    elif unmet:
+        result = dict(empty_result(manifest["id"]), problem=unmet_problem(directory, unmet, ctx["ecosystems"]))
+        result["status_line"] = status_line(result)
+    elif registration.get("for_stack") == "cdk" and app_undeclared(snap, ctx, listed):
+        result = dict(empty_result(manifest["id"]),
+                      problem=["registered ecosystem not audited",
+                               "the gate was registered for a CDK app's Maven or PyPI dependencies, and the project "
+                               "declares no Python dependency in a file the audit reads, so the app's dependencies are "
+                               "not audited: name the directory that holds the app's requirements, lock or pyproject "
+                               "file with --project-dir (or its pom.xml or Gradle build, with --ecosystem maven); an "
+                               "app in any other language has no dependency audit in this release"])
         result["status_line"] = status_line(result)
     elif uncovered:
         result = dict(empty_result(manifest["id"]),
@@ -2605,7 +2880,7 @@ def cmd_audit(args, snap) -> int:
         result = run_audit(snap, ctx, store)
         if manifest["mode"] == "files":
             files_snapshot_partial(result)
-    return finish_snapshot_audit(snap, directory, result, ctx["accept"])
+    return finish_snapshot_audit(snap, directory, result, ctx["accept"], registration)
 
 
 def uncovered_inputs(snap, ctx: dict, manifest: dict) -> list:
@@ -2624,6 +2899,8 @@ def uncovered_inputs(snap, ctx: dict, manifest: dict) -> list:
             python = True  # doubt: the files are inputs
         if python:  # a project that declares nothing has no Python input to hold
             inputs |= {p for p in names if pypi.is_input(p, ctx["project"])}
+    if TERRAFORM in ctx["ecosystems"]:  # every Terraform file of the repository: a local module can lie outside
+        inputs |= {p for p in names if terraform.is_input(p)}
     return sorted(p for p in inputs if p not in held)
 
 
@@ -2651,7 +2928,10 @@ def files_snapshot_partial(result: dict) -> None:
 
 
 def check_line(index, coordinate: str) -> tuple:
-    """(whether it matched, its line) for one GROUP:ARTIFACT:VERSION or pypi:<name>==<version>."""
+    """(whether it matched, its line) for one GROUP:ARTIFACT:VERSION, pypi:<name>==<version> or Terraform
+    coordinate (a Terraform one is judged by its rules alone, with no advisory data: index None)."""
+    if index is None:
+        return terraform.check_line(coordinate)
     if index.ecosystem is PYPI:
         name, version = pypi.parse_pin(coordinate)
         named = {"package": name, "version": version, "scope": "pin", "optional": False, "path": [], "ships": True}
@@ -2675,6 +2955,9 @@ def check_ecosystem(coordinate: str):
     """The ecosystem a check argument names, None when it is neither form."""
     if coordinate.lower().startswith("pypi:") and pypi.parse_pin(coordinate):
         return PYPI
+    if coordinate.lower().startswith("terraform:"):
+        # never a Maven coordinate: terraform:<anything else> is a usage error, before any data is loaded
+        return TERRAFORM if terraform.parse_check(coordinate) else None
     # anything else keeps the Maven reading 0.3.0 gave it, a group named pypi included (pypi:demo:1.0)
     parts = coordinate.split(":")
     if len(parts) == 3 and NAME_RE.match(parts[0]) and NAME_RE.match(parts[1]) and VERSION_RE.match(parts[2]):
@@ -2687,7 +2970,12 @@ def cmd_check(args, snap) -> int:
     for coordinate in args.coordinates:
         ecosystem = check_ecosystem(coordinate)
         if ecosystem is None:
-            raise Stop(EXIT_USAGE, f"not GROUP:ARTIFACT:VERSION or pypi:<name>==<version>: {shown(coordinate)}")
+            # a terraform: argument can be a module source copied with its token: named by its digest, never echoed
+            named = terraform.shown_check(coordinate) if coordinate.lower().startswith("terraform:") else \
+                shown(coordinate)
+            raise Stop(EXIT_USAGE, f"not GROUP:ARTIFACT:VERSION, pypi:<name>==<version>, "
+                                   f"terraform:provider:<address>[@<constraint>] or "
+                                   f"terraform:module:<source>[@<version>]: {named}")
         wanted.append(ecosystem)
     repo = git_root(snap, os.getcwd())
     stop = setting_stop(resolve_setting(args.dependency_audit, os.environ, repo))
@@ -2695,6 +2983,8 @@ def cmd_check(args, snap) -> int:
         print(stop[1])
         return stop[0]
     loaded = {}
+    if TERRAFORM in wanted:  # rules only: no advisory data to load
+        loaded[TERRAFORM.name] = (None, None, [])
     for ecosystem in (e for e in (MAVEN, PYPI) if e in wanted):
         store = Store(default_cache_dir(), repo=repo) if ecosystem is MAVEN else \
             osv.Store(osv.cache_dir(PYPI), PYPI, repo=repo)
@@ -2706,12 +2996,13 @@ def cmd_check(args, snap) -> int:
         loaded[ecosystem.name] = (osv.Index(dataset, ecosystem), meta, notes)
     lines = [check_line(loaded[e.name][0], c) for e, c in zip(wanted, args.coordinates)]
     hits = sum(1 for hit, _line in lines if hit)
-    print(f"Dependency check: {hits} of {len(lines)} coordinates match an advisory (named coordinates only: "
+    matched = "match an advisory or break an IAC-DEP rule" if TERRAFORM in wanted else "match an advisory"
+    print(f"Dependency check: {hits} of {len(lines)} coordinates {matched} (named coordinates only: "
           "transitive dependencies are not seen)")
     for _hit, line in lines:
         print(one_line(line))
     for _index, meta, _notes in loaded.values():
-        print(one_line(data_line(data_record(meta))))
+        print(one_line(data_line(data_record(meta)) if meta else f"Data: {TERRAFORM.data_text}"))
     for _index, _meta, notes in loaded.values():
         for note in notes:
             print(one_line(f"Note: {note}"))
@@ -2752,7 +3043,9 @@ class Parser(argparse.ArgumentParser):
 
 def build_parser() -> Parser:
     parser = Parser(prog="dependency-audit.py", formatter_class=argparse.RawDescriptionHelpFormatter,
-                    description="Audit a Java or Python project's dependencies against the public OSV advisory data.",
+                    description="Audit a Java or Python project's dependencies against the public OSV advisory data, "
+                                "and a Terraform configuration's provider and module declarations against its "
+                                "supply-chain rules.",
                     epilog="Status line" + __doc__.split("Status line", 1)[1])
     sub = parser.add_subparsers(dest="command_name", metavar="{register,audit,check,refresh}", parser_class=Parser)
     sub.required = True
@@ -2761,6 +3054,17 @@ def build_parser() -> Parser:
                        "off, never to skip it for one review (a skipped audit is a check that did not run)"}
     register = sub.add_parser("register", help="record the gate as pending for a snapshot")
     register.add_argument("--snapshot", required=True, metavar="DIR")
+    # review-prepare.py names the gate it registers (a script may own several); this script owns only its own.
+    register.add_argument("--gate", choices=(GATE_NAME,), default=GATE_NAME, help=argparse.SUPPRESS)
+    register.add_argument("--ecosystem", type=ecosystem_value, metavar=ECOSYSTEM_METAVAR,
+                          help="the ecosystem the review needs audited (a Terraform review: terraform): every audit "
+                               "of the snapshot then audits it, and one that leaves it out records not run; or the "
+                               "comma list maven,pypi (the Java, Python and CDK reviews), of which every audit of the "
+                               "snapshot must cover at least one")
+    register.add_argument("--for-stack", type=for_stack_value, metavar="cdk",
+                          help="with --ecosystem, the review whose application the audit covers: cdk, whose app "
+                               "always has third-party dependencies, so a PyPI part with no Python dependency "
+                               "declared does not meet the list")
     register.add_argument("--dependency-audit", **setting)
     audit = sub.add_parser("audit", help="resolve, match, attribute and report")
     where = audit.add_mutually_exclusive_group(required=True)
@@ -2781,17 +3085,25 @@ def build_parser() -> Parser:
     audit.add_argument("--build-tool", choices=tuple(BUILD_TOOLS), metavar="{maven,gradle}",
                        help="the build tool the project uses, which then resolves alone (default: Maven for a "
                             "pom.xml, Gradle for Gradle build files, both when there are both)")
-    audit.add_argument("--ecosystem", choices=tuple(ECOSYSTEM_CHOICES), metavar="{maven,pypi}",
+    audit.add_argument("--ecosystem", type=ecosystem_value, metavar=ECOSYSTEM_METAVAR,
                        help="audit this ecosystem alone (default: Maven for Maven or Gradle build files, PyPI for "
-                            "Python lock, pin or dependency declaration files, both when there are both)")
+                            "Python lock, pin or dependency declaration files or Python sources, both when there "
+                            "are both; Terraform for .tf and .tf.json files only when neither is there); with "
+                            "--snapshot also a comma list, which selects as the default does and records not run "
+                            "when the audit covers none of them")
+    audit.add_argument("--for-stack", type=for_stack_value, metavar="cdk",
+                       help="with --snapshot: as register --for-stack (the recorded command carries the "
+                            "registration's)")
     audit.add_argument("--dependency-audit", **setting)
     check = sub.add_parser("check", help="match named coordinates, with no resolution")
-    check.add_argument("coordinates", nargs="+", metavar="GROUP:ARTIFACT:VERSION|pypi:NAME==VERSION")
+    check.add_argument("coordinates", nargs="+",
+                       metavar="GROUP:ARTIFACT:VERSION|pypi:NAME==VERSION|terraform:provider:ADDRESS[@CONSTRAINT]|"
+                               "terraform:module:SOURCE[@VERSION]")
     check.add_argument("--cached-data", action="store_true", help="never contact the server for advisory data")
     check.add_argument("--dependency-audit", **setting)
     refresh = sub.add_parser("refresh", help="download the advisory data, or import a local copy")
     refresh.add_argument("--from", dest="source", metavar="ZIP-OR-DIRECTORY")
-    refresh.add_argument("--ecosystem", choices=tuple(ECOSYSTEM_CHOICES), default="maven", metavar="{maven,pypi}",
+    refresh.add_argument("--ecosystem", choices=("maven", "pypi"), default="maven", metavar="{maven,pypi}",
                          help="the ecosystem whose OSV export is downloaded or imported (default maven)")
     return parser
 
@@ -2808,8 +3120,14 @@ def main(argv=None) -> int:
             build_parser().error("--base goes with --repo: a snapshot carries its own base")
         if args.timeout < 1 or args.total_timeout < 1:
             build_parser().error("--timeout and --total-timeout must be at least 1 second")
-        if args.ecosystem == "pypi" and (args.build_tool or args.profile):
-            build_parser().error("--build-tool and --profile apply to the Maven ecosystem, not to --ecosystem pypi")
+        if args.for_stack and not args.snapshot:
+            build_parser().error("--for-stack goes with --snapshot")
+        if args.ecosystem and "," in args.ecosystem and not args.snapshot:
+            build_parser().error("a comma list in --ecosystem goes with --snapshot: it is checked against the "
+                                 "snapshot's audit; with --repo name one ecosystem")
+        if args.ecosystem and "maven" not in args.ecosystem.split(",") and (args.build_tool or args.profile):
+            build_parser().error(f"--build-tool and --profile apply to the Maven ecosystem, not to --ecosystem "
+                                 f"{args.ecosystem}")
     handler = {"register": cmd_register, "audit": cmd_audit, "check": cmd_check, "refresh": cmd_refresh}
     try:
         return handler[args.command_name](args, snap)

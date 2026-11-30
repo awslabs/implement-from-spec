@@ -365,13 +365,15 @@ class Ecosystem:
     separator         what a report line puts between a package and its version (":" by default, "==" for PyPI)
     matcher           a version of `parses`, `compare` and `version_key`, recorded with a dataset it built: a cache
                       built by another one reads as empty, so the next refresh rebuilds it (None: not recorded)
+    entry_line        (entry, labelled) -> the text report's line for one entry, for an ecosystem whose entries are
+                      not advisory matches (Terraform's rule findings); None: occurrence_line's advisory wording
     """
 
     def __init__(self, **fields) -> None:
         defaults = {"cache_subdir": "", "parses": lambda version: True, "version_key": lambda version: version,
                     "package_key": lambda name: name, "forms": lambda version: (version,), "merge_aliases": False,
                     "severity_fill": False, "unsure_version": lambda version: False,
-                    "separator": ":", "matcher": None}
+                    "separator": ":", "matcher": None, "entry_line": None}
         for key, value in dict(defaults, **fields).items():
             setattr(self, key, value)
 
@@ -1517,7 +1519,9 @@ def data_field(result: dict) -> str:
 def occurrence_line(entry: dict, labelled: bool = False) -> str:
     """One report line; `labelled` names the build tool after the module, for a result two tools resolved. At
     most MAX_TEXT_ADVISORIES advisories are listed, the most severe first (match_package orders them), then how
-    many more the JSON report holds."""
+    many more the JSON report holds. An ecosystem with its own entry_line words its entries itself."""
+    if ecosystem_of(entry).entry_line is not None:
+        return ecosystem_of(entry).entry_line(entry, labelled)
     listed = entry["advisories"][:MAX_TEXT_ADVISORIES]
     advisories = ", ".join(
         f"{a['id']}{' (' + ', '.join(a['aliases']) + ')' if a['aliases'] else ''} {a['severity']}"
@@ -1540,8 +1544,10 @@ def render_text(result: dict) -> str:
     Resolution and Inventory lines, then the five blocks."""
     lines = [result["status_line"]]
     data = records(result.get("data"))
+    # data_text: what a result that used no advisory data says instead (Terraform has no advisory source)
     lines += [data_line(d) for d in data] or \
-        [f"Data: none {'needed (no package to match)' if result.get('data_note') else 'loaded'}"]
+        [f"Data: {result['data_text']}" if result.get("data_text") else
+         f"Data: none {'needed (no package to match)' if result.get('data_note') else 'loaded'}"]
     resolutions = records(result.get("resolution"))
     if resolutions:
         for resolution in resolutions:

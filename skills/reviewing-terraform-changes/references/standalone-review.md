@@ -31,16 +31,16 @@ the fix rounds are contract section 9 and SKILL.md steps 1, 5 and 6.
 ## 2. Read-only checks (the quality gate)
 
 Run from the main conversation while the stages work; the reviewers never run them. Each command below
-changes nothing in the repository; anything that would (an `init` in place, `fmt` without `-check`,
-`tflint --fix`) is not run, and a check that wrote there would change the candidate, so `record-gate`
-would refuse its result. Write each output to `<work>/<name>.txt` (SKILL.md step 1, the review's scratch
+changes nothing in the repository and, but `fmt`, runs only in check 3's scratch copy; anything that
+would write there (an `init` in place, `fmt` without `-check`, `tflint --fix`) is not run, and a check
+that wrote there would change the candidate, so `record-gate` would refuse its result. Write each output to `<work>/<name>.txt` (SKILL.md step 1, the review's scratch
 directory) and attach it as `<DIR>/gates/<name>.txt` (never redirect into `<DIR>`: in the implementing
 skill's gated session the approval gate denies every write there), and record checks 2 and 3 with
 `record-gate` (SKILL.md step 3) under the names `terraform-fmt` and `terraform-validate:<root>`: `pass`
 when green as defined below, `fail` when red, and `not-run` with `--reason` when the check could not run
 to a result (binary missing or too old, download declined, the sandbox blocking the provider plugin),
-never `fail`. Checks 2 and 3 are the quality gate; checks 4 and 5 are advisory tools outside it, not
-recorded, whose findings go into the triage.
+never `fail`. Checks 2 and 3 are the quality gate; check 4 is an advisory tool outside it, not recorded,
+whose findings go into the triage; check 5 is the Checkov gate, which records itself.
 
 1. **Binaries**, read-only:
 
@@ -52,17 +52,134 @@ recorded, whose findings go into the triage.
    `terraform version` with the roots' `required_version`: an older binary cannot validate them, which
    is "not run: terraform <v> is older than required_version <c>", not a red result
 
-2. **Format**: `terraform -chdir=<repo> fmt -check -recursive -diff`. Exit 0 is green; exit 3 lists the
+2. **Format**: `fmt` only parses text, so it runs in place, under check 3's environment (step b; create
+   `<work>/tf/home` first) so no inherited `TF_CLI_ARGS` changes it:
+   `env -i PATH="<tfdir>:/usr/bin:/bin" HOME=<work>/tf/home CHECKPOINT_DISABLE=1 <terraform> -chdir=<repo> fmt -check -recursive -diff`.
+   Exit 0 is green; exit 3 lists the
    files that are not formatted (red, with the diff as evidence); any other exit is a parse error,
    reported as red with its message
 
 3. **Validate**: "Validation requires an initialized working directory with any referenced plugins and
    modules installed", and it "does not validate remote services, such as remote state or provider
    APIs" (developer.hashicorp.com/terraform/cli/commands/validate). For each affected root:
-   - Already initialised (the root has a `.terraform/` directory) and the change adds no module call,
-     module source or provider: `terraform -chdir=<root> validate -no-color` in place
-   - Otherwise `init` is needed, and `init` writes `.terraform/` and the dependency lock file, so it runs
-     in a scratch copy outside the repository. It runs without a question only when both of these
+   - **Never in place.** `validate` starts the provider plugins the root's `.terraform/providers` holds,
+     and `init` installs from `.terraform/modules` and from a `terraform.d/plugins` directory: "If a
+     `terraform.d/plugins` directory exists in the current working directory then Terraform will also
+     include that directory, regardless of your operating system"
+     (developer.hashicorp.com/terraform/cli/config/config-file, "Implied Local Mirror Directories"). A
+     repository can commit all three, and Terraform then runs the repository's code on this machine
+     (tested with Terraform 1.16.6: `validate` in a root with a committed
+     `.terraform/providers/registry.terraform.io/hashicorp/aws/<version>/<platform>/terraform-provider-aws`
+     and a matching lock file ran that file; `init` offline installed a committed
+     `terraform.d/plugins/.../terraform-provider-aws` as `hashicorp/aws (unauthenticated)`, and with
+     `-chdir` it reads the `terraform.d/plugins` of the shell's own working directory, not the root's).
+     The review cannot tell a `.terraform/` the user's own `init` wrote from one the repository supplied,
+     so a root is never validated in place, initialised or not, and no `init`, `plan` or `test` ever runs
+     in the repository (check 6). `init -backend=false` and `validate` run in a scratch copy under
+     `<work>` (steps a to f below) that holds only regular files git tracks, and none under a `.terraform`,
+     `terraform.d` or `.tflint.d` directory in any ASCII letter case: the default macOS and Windows file
+     systems ignore case, so Terraform opens a committed `.TERRAFORM` as `.terraform`. Four more levers
+     are closed there, each seen with Terraform 1.16.6:
+     - **The environment.** A `TF_CLI_CONFIG_FILE` the project's shell setup exports can hold
+       `dev_overrides`, with which commands other than `init` "will disregard the lock file's entry ...
+       and will use the given directory instead" (config-file, "Development Overrides for Provider Developers"), a
+       directory of the repository; `TF_CLI_ARGS*`, `TF_DATA_DIR`, `TF_PLUGIN_CACHE_DIR` and
+       `TF_REATTACH_PROVIDERS` change what runs or where it is read from. Every command runs under
+       `env -i` with a fixed allowlist (step b), so none of them is inherited
+     - **The CLI configuration.** Only one the review writes: its explicit `provider_installation` block
+       switches every implied mirror off, the shell's working directory included ("If your CLI
+       configuration does not include a `provider_installation` block at all, Terraform produces an
+       _implied_ configuration", same page). A `filesystem_mirror` path is written only as an absolute
+       `realpath` outside the repository: Terraform expands neither `~` nor `$HOME` there and resolves a
+       relative path against the `-chdir` directory, the copy, so `~/.terraform.d/plugins` written as
+       text reads a committed `<root>/~/.terraform.d/plugins`
+     - **Symlinks.** A committed symlink, a parent component of `<root>` included, can take `-chdir` out
+       of the copy into the checkout: the copy holds none (a tracked symlink makes validate not run), and
+       the `realpath` of `<root>` must lie under the copy
+     - **Export attributes.** `git archive` leaves out files a committed `.gitattributes` marks
+       `export-ignore`, so a configuration that does not validate passes: the copy reads every blob from
+       git directly and never uses `git archive` or `rsync`
+   - **A Terraform working directory or provider mirror in the repository is a finding.** List what is
+     under version control (staged and working-tree modes; in the committed-range mode
+     `git -C <repo> ls-tree -r --name-only <b> | grep -iE '(^|/)(\.terraform|terraform\.d)/'`, where exit 1
+     with no output means none), in any letter case:
+
+         git -C <repo> ls-files -- ':(icase,glob)**/.terraform/**' ':(icase,glob)**/terraform.d/**'
+
+     Every listed directory is an IAC-SEC-81 finding by path alone, never opened (section 1), and the
+     dependency audit's IAC-DEP-10 entry for it when the audit reports one (merged with it,
+     `references/dependency-audit.md` section 3): Terraform installs the modules and providers it holds
+     and runs them in place of the pinned releases, on every machine that runs `init`, `validate` or
+     `plan` in that directory. Without an audit entry: Blocker when the change adds it (section 1),
+     pre-existing otherwise. A `.terraform/` that git ignores is the user's own working directory: no
+     finding, and still never used by this check
+   - **a. The scratch copy**, built once per review under `<work>/tf` (`<work>` is SKILL.md step 1's
+     scratch directory, outside the repository) and shared by checks 3 and 4. It holds the files git
+     tracks at the reviewed revision, each copied as a regular file without its executable bit, minus
+     state, real tfvars and the three directories above, compared in lower case. Working-tree, staged and
+     explicit-files modes take the working tree's content of the tracked files and of the untracked files
+     git does not ignore (the change's new files), so an ignored `.env` or key is never copied:
+
+         mkdir -p <work>/tf/src <work>/tf/home && : > <work>/tf/refused
+         git -C <repo> ls-files -z --cached --others --exclude-standard | while IFS= read -r -d '' p; do
+           case "$(printf '/%s' "$p" | tr '[:upper:]' '[:lower:]')" in
+             */.git/*|*/.claude/*|*/.terraform/*|*/terraform.d/*|*/.tflint.d/*|*.tfstate*|*.tfvars|*.tfvars.json) continue ;;
+           esac
+           f="<repo>/$p"
+           if [ -L "$f" ]; then printf 'symlink: %s\n' "$p" >> <work>/tf/refused
+           elif [ ! -e "$f" ]; then :    # deleted in the working tree: not part of the candidate
+           elif [ ! -f "$f" ]; then printf 'not a regular file: %s\n' "$p" >> <work>/tf/refused
+           else mkdir -p "<work>/tf/src/$(dirname "$p")" && cat "$f" > "<work>/tf/src/$p"
+           fi
+         done
+
+     The committed-range mode always builds from `<b>`, never from the working tree, reading each blob
+     from git (`ls-tree` lists a symlink as mode `120000` and a submodule as `160000`):
+
+         mkdir -p <work>/tf/src <work>/tf/home && : > <work>/tf/refused
+         git -C <repo> ls-tree -r -z --full-tree <b> | while IFS= read -r -d '' e; do
+           p="${e#*$'\t'}"; read -r mode type obj <<< "${e%%$'\t'*}"
+           case "$(printf '/%s' "$p" | tr '[:upper:]' '[:lower:]')" in
+             */.git/*|*/.claude/*|*/.terraform/*|*/terraform.d/*|*/.tflint.d/*|*.tfstate*|*.tfvars|*.tfvars.json) continue ;;
+           esac
+           case "$mode" in
+             100644|100755) mkdir -p "<work>/tf/src/$(dirname "$p")" && git -C <repo> cat-file blob "$obj" > "<work>/tf/src/$p" ;;
+             *) printf '%s %s: %s\n' "$mode" "$type" "$p" >> <work>/tf/refused ;;
+           esac
+         done
+
+     Then three checks, each with its error output shown; any line of output or any error makes validate
+     (and check 4) not run, "the scratch copy cannot be built safely: <the line>":
+
+         cat <work>/tf/refused
+         find <work>/tf/src \( -type l -o -iname .terraform -o -iname terraform.d -o -iname .tflint.d \) -print
+         realpath <work>/tf/src <work>/tf/src/<root>
+
+     The third prints two paths; the second must equal the first (a root at the top of the repository,
+     `<root>` = `.`) or start with the first followed by `/`, otherwise not run ("<root> resolves outside
+     the scratch copy")
+   - **b. The environment.** Resolve the binary first: `realpath "$(command -v terraform)"` must lie
+     outside the repository (a project's shell setup can put its own directory first on `PATH`);
+     `<terraform>` below is that absolute path, and `<tfdir>` its directory. Every Terraform command of
+     checks 2 and 3 runs under `env -i` with only these variables, written once at the front of the
+     command:
+
+         env -i PATH="<tfdir>:/usr/bin:/bin" HOME=<work>/tf/home TMPDIR="${TMPDIR:-/tmp}" CHECKPOINT_DISABLE=1 \
+           TF_CLI_CONFIG_FILE=<work>/tf/cli.tfrc <terraform> ...
+
+     After the user's yes to a download (steps c and d), and only then, the proxy variables the user's
+     environment sets (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`) are added with their values. `HOME` is the
+     copy's own empty directory, so no `~/.terraformrc`, credentials file or plugin cache of the user's is
+     read: a private registry then fails to authenticate and the check is not run with init's message.
+     `TMPDIR` stays the caller's short temporary directory: Terraform and TFLint talk to their plugins
+     over Unix sockets created there, and a socket path is limited to about 104 bytes on macOS (with
+     `TMPDIR` under `<work>/tf`, TFLint's bundled ruleset failed to start: "Unrecognized remote plugin
+     message").
+     Before the first command, write `<work>/tf/cli.tfrc` in its offline form, once: the mirror form of
+     step d when a mirror qualifies, otherwise an empty `provider_installation {}` block, which gives
+     Terraform no installation method at all (tested: init then finds "no available releases"). Only a
+     yes in step d replaces it, with the `direct {}` form
+   - **c and d. Downloads.** `init` in the scratch copy runs without a question only when both of these
      hold, which together rule out a download:
      - **No module at all.** `init` installs every module a `module` block names: "During init,
        Terraform searches the configuration for `module` blocks, and retrieves the source code for
@@ -82,11 +199,11 @@ recorded, whose findings go into the triage.
        `.tftest.json` file whatever its content, no symlink, and no `.tf` or `.tftest.hcl` file containing the
        word `module` (in a comment or a string too):
 
-           find "$scratch/<root>" -maxdepth 2 \( -type l -o -iname '*.tf.json' -o -iname '*.tftest.json' \) -print
-           find "$scratch/<root>" -maxdepth 2 -type f \( -iname '*.tf' -o -iname '*.tftest.hcl' \) \
+           find <work>/tf/src/<root> -maxdepth 2 \( -type l -o -iname '*.tf.json' -o -iname '*.tftest.json' \) -print
+           find <work>/tf/src/<root> -maxdepth 2 -type f \( -iname '*.tf' -o -iname '*.tftest.hcl' \) \
                -exec grep -lw module {} +
 
-       (after the copy below), each with its error output shown, never discarded with `2>/dev/null`. Read
+       (in the copy), each with its error output shown, never discarded with `2>/dev/null`. Read
        the two by their output first and their exit status second. The first prints nothing and exits 0 for
        a root without JSON configuration or symlinks. The second runs `grep`, which exits 1 when it finds no
        match, and `find` then exits 1 too, so a module-free root gives exit 1 with no output at all; an
@@ -97,66 +214,156 @@ recorded, whose findings go into the triage.
        error message, and exited 0 or 1. Any output of either command (a path is a module or a JSON file;
        any error message means a file or directory that cannot be read, so what it holds is unknown), the
        first command exiting non-zero, the second exiting anything but 0 or 1, or any other doubt, and the
-       user is asked before any `init`, a root whose only modules are local included
-     - **No provider from a registry.** One of the platform's implied local mirror directories exists (Linux:
-       `/usr/local/share/terraform/plugins`, `/usr/share/terraform/plugins`,
-       `~/.local/share/terraform/plugins`, `~/.terraform.d/plugins`; macOS: `~/.terraform.d/plugins`,
-       `~/Library/Application Support/io.terraform/plugins`, `/Library/Application Support/io.terraform/plugins`):
-       write a CLI configuration with only a `filesystem_mirror` for it and run `init` with
-       `TF_CLI_CONFIG_FILE` pointing at it. The configuration has no `direct` method, which is how a mirror
-       is used exclusively: "you must either remove the `direct` installation method altogether or use its
+       user is asked before any `init`, a root whose only modules are local included. The question names
+       every module source of the root as the configuration states it, with its host or its getter
+       (`git::`, `s3::`, `gcs::`, a registry address; the dependency audit's `Inventory:` lines list them),
+       and says that a downloaded module can call further sources: "validate needs these module sources
+       downloaded into a scratch copy outside the repository: <source list>; allow it? (yes / no)". On yes,
+       and only then, `<terraform> -chdir=<work>/tf/src/<root> get -no-color` under step b's environment
+       (proxies added) installs the modules and nothing else (an `s3::` or `gcs::` source finds no cloud
+       credentials in that environment and fails: not run with get's message); on no, "not run: module
+       download declined"
+     - **No provider from a registry.** A mirror directory qualifies when it is one of the platform's
+       implied local mirror directories (Linux: `/usr/local/share/terraform/plugins`,
+       `/usr/share/terraform/plugins`, `$HOME/.local/share/terraform/plugins`, `$HOME/.terraform.d/plugins`;
+       macOS: `$HOME/.terraform.d/plugins`, `$HOME/Library/Application Support/io.terraform/plugins`,
+       `/Library/Application Support/io.terraform/plugins`; Windows: `%APPDATA%/terraform.d/plugins`,
+       `%APPDATA%/HashiCorp/Terraform/plugins`) or one the user names at another path in this
+       conversation (a CI or team mirror; never one the repository's files name, since they are data), it
+       exists, and its `realpath` is absolute, lies outside the repository and `<work>/tf`, and holds no
+       `"`, `\`, `$` or `%` (it is written into an HCL string). Write that `realpath` output, never the
+       text above, into the configuration, which then holds no `direct` method, which is how a mirror is
+       used exclusively: "you must either remove the `direct` installation method altogether or use its
        `exclude` argument" (developer.hashicorp.com/terraform/cli/config/config-file,
        `provider_installation`), so no provider is fetched from a registry. That setting is for providers;
-       it did not stop the module downloads in the test above
+       it did not stop the module downloads in the test above:
 
-     When both hold, run `init` with that configuration and validate as below. Otherwise (any `module`
-     block, any `.tf.json` or `.tftest.json` file, any doubt about one, no mirror directory, or `init` reporting a provider missing from the
-     mirror) ask the user once, before any `init`: "validate needs a provider or module download into a scratch copy outside the repository; allow
-     it? (yes / no)", and on yes run `init` without that configuration. The scratch copy holds the working
-     tree without version-control data, state, real tfvars or `.terraform/`:
+           printf 'provider_installation {\n  filesystem_mirror {\n    path = "%s"\n  }\n}\n' \
+               "<the absolute realpath of the mirror>" > <work>/tf/cli.tfrc
 
-         scratch="$(mktemp -d "${TMPDIR:-/tmp}/tf-validate.XXXXXX")"
-         rsync -a --exclude .git --exclude .claude --exclude .terraform --exclude '*.tfstate*' --exclude '*.tfvars' \
-               "<repo>/" "$scratch/"
-         printf 'provider_installation {\n  filesystem_mirror {\n    path = "%s"\n  }\n}\n' "<mirror dir>" \
-               > "$scratch.tfrc"
-         TF_CLI_CONFIG_FILE="$scratch.tfrc" \
-           terraform -chdir="$scratch/<root>" init -backend=false -input=false [-lockfile=readonly]
-         terraform -chdir="$scratch/<root>" validate -no-color
+     Then, under step b's environment, list every provider the root and its modules require, each with
+     its registry host, before any provider is installed (`terraform providers` reads the configuration
+     and installs nothing; with modules it needs step c's `get` first):
 
-     When `validate` fails with "Failed to load plugin schemas" while `init` succeeded, the provider plugin
-     could not open its local socket: Claude Code's macOS sandbox blocks Unix sockets. Record it as not
-     run, never as `fail`, which makes verification incomplete and leaves the recommendation to the
-     findings; never report it as passed or as a defect in the change:
+         <terraform> -chdir=<work>/tf/src/<root> providers -no-color
+
+     With a qualifying mirror, run `init` offline (step e). Ask about providers when no mirror qualifies,
+     or when that offline `init` reports a provider missing from the mirror ("no available releases",
+     "could not retrieve the list of available versions"), so this question can follow a failed offline
+     `init`: "validate needs these providers downloaded into a scratch copy outside the repository:
+     <every line of `terraform providers`, a host other than registry.terraform.io named as such>; allow
+     it? (yes / no)". On yes, replace the configuration with the `direct {}` form, so the providers come
+     from their origin registries and still no implied mirror is read, add the proxy variables (step b)
+     and run `init` again; on no, "not run: provider download declined":
+
+         printf 'provider_installation {\n  direct {}\n}\n' > <work>/tf/cli.tfrc
+
+     Both questions are asked one at a time and name exactly what the listing printed; the report's
+     validate line repeats the sources downloaded
+   - **e. Init and validate**, under step b's environment, with `-lockfile=readonly` when the copy has a
+     `.terraform.lock.hcl`, so the check uses the locked provider versions ("suppress the lockfile
+     changes, but verify checksums against the information already recorded",
+     developer.hashicorp.com/terraform/cli/commands/init); `-backend=false` never touches the remote
+     state:
+
+         env -i PATH="<tfdir>:/usr/bin:/bin" HOME=<work>/tf/home TMPDIR="${TMPDIR:-/tmp}" CHECKPOINT_DISABLE=1 \
+           TF_CLI_CONFIG_FILE=<work>/tf/cli.tfrc <terraform> -chdir=<work>/tf/src/<root> init -backend=false -input=false [-lockfile=readonly]
+         env -i PATH="<tfdir>:/usr/bin:/bin" HOME=<work>/tf/home TMPDIR="${TMPDIR:-/tmp}" CHECKPOINT_DISABLE=1 \
+           TF_CLI_CONFIG_FILE=<work>/tf/cli.tfrc <terraform> -chdir=<work>/tf/src/<root> validate -no-color
+
+     An `init` (or `get`) that fails on the configuration itself (a parse error such as "Unclosed
+     configuration block" in the copy's files) is a red validate result with that message, since the
+     copy holds exactly the reviewed files. An `init` that fails on a checksum (the lock file records no
+     checksum that matches the mirror's or the registry's package for this platform) is not run with
+     init's message, never a reason to drop
+     `-lockfile=readonly`. When `validate` fails with "Failed to load plugin schemas" while `init`
+     succeeded, the provider plugin did not start. Name Claude Code's macOS sandbox (it blocks Unix
+     sockets) only when the message says so (a socket, "operation not permitted"); otherwise the reason
+     is "provider plugin could not start" with the first error line. Either way record it as not run,
+     never as `fail`, which makes verification incomplete and leaves the recommendation to the findings;
+     never report it as passed or as a defect in the change:
 
          python3 -I "${CLAUDE_PLUGIN_ROOT}/core/scripts/review-snapshot.py" record-gate <DIR> \
              --name "terraform-validate:<root>" --status not-run \
-             --command "terraform -chdir=$scratch/<root> validate -no-color" \
-             --reason "the sandbox blocks the provider plugin's local socket"
+             --command "<the validate command as run>" \
+             --reason "<the sandbox blocks the provider plugin's local socket | provider plugin could not start: <line>>"
+   - **f. Not run, and the end.** When no provider source outside the repository is available (no
+     qualifying mirror, a download declined, the session unable to ask, or `init` unable to install a
+     provider from the source configured), `validate` is recorded as not run with that reason, never
+     `fail`: that makes verification incomplete, never Blocked by itself. After check 4, once every
+     output is attached, remove the copy and everything it downloaded: `rm -rf <work>/tf`. A fix round
+     builds it again from its own snapshot
 
-     `-lockfile=readonly` when the copy has a `.terraform.lock.hcl`, so the check uses the locked
-     provider versions ("suppress the lockfile changes, but verify checksums against the information
-     already recorded", developer.hashicorp.com/terraform/cli/commands/init). `-backend=false` never
-     touches the remote state. On no: "not run: provider or module download declined"
-   - For the committed-range mode, validate the tree at `<b>`. When the working tree differs from it,
-     build the scratch copy from the commit instead (`git -C <repo> archive <b> | tar -x -C "$scratch"`,
-     which writes nothing in the repository; `git worktree add` would) and validate there
+4. **TFLint**, when installed and the project configures it (`.tflint.hcl` or `.tflint.json`) or its CI
+   runs it, never in place: every ruleset other than the bundled Terraform one is a plugin binary TFLint
+   starts, and it takes them from the `plugin_dir` of its configuration first, then `TFLINT_PLUGIN_DIR`,
+   then `./.tflint.d/plugins`, then `~/.tflint.d/plugins` (`getPluginDir`,
+   github.com/terraform-linters/tflint `plugin/discovery.go`; "Plugins are usually installed under
+   `~/.tflint.d/plugins`. Exceptionally, if you already have `./.tflint.d/plugins` in your working
+   directory, it will be installed there", docs/user-guide/plugins.md), and from the first configuration
+   file it finds: "File passed by the `--config` option", then `TFLINT_CONFIG_FILE`, then
+   `./.tflint.hcl` (docs/user-guide/config.md). A repository can commit both a configuration naming a
+   plugin and the binary (tested with TFLint 0.60.0: `tflint` in place, and `tflint --chdir=<root>` from
+   any directory, started a committed `.tflint.d/plugins/tflint-ruleset-<name>`, and one under a
+   committed `plugin_dir = "./tools"`). TFLint also joins a plugin's label into the binary's path, so a
+   label holding `../` starts a file outside any plugin directory (r12 probe: `plugin "x/../../outside/f"`
+   made TFLint start `.../outside/f`). So TFLint runs only in check 3's copy (step a, no `.tflint.d`;
+   when check 3 found the copy unsafe, check 4 is not run too), never in place, under step b's
+   environment with `HOME=<work>/tf/home` (no `TFLINT_*` variable and no `~/.tflint.hcl` reach it), the
+   binary's `realpath` outside the repository (`<tflint>`), and a configuration of the review's own,
+   `<work>/tf/tflint.hcl`, passed by its absolute path (a relative `--config` resolves against the
+   `--chdir` directory, so it would pick up the copy's own file). The repository's `.tflint.hcl` or
+   `.tflint.json` is read as data only; the review's file holds:
+   - A `config` block with only `plugin_dir`: the absolute `realpath` of an existing directory outside
+     the repository and `<work>/tf`, written as that output and never as `~`: the user's own
+     `$HOME/.tflint.d/plugins` for plugins already installed, or `<work>/tf/tflint-plugins` (new, empty)
+     when the user allows a download below. The repository's `config` block is never copied (its
+     `plugin_dir`, `varfile`, `call_module_type` and other settings are the repository's choices)
+   - Each repository `plugin` block whose label matches `^[a-z0-9][a-z0-9_-]*$`, with only these
+     attributes: `enabled` (a literal `true` or `false`), `preset` (a literal string of letters),
+     `version` matching `^[0-9]+\.[0-9]+\.[0-9]+$` and `source` matching
+     `^github\.com/[A-Za-z0-9_-][A-Za-z0-9_.-]*/tflint-ruleset-[a-z0-9_-]+$` with no `.` or `..` component;
+     the bundled `terraform` plugin needs neither `version` nor `source`. Everything else is dropped
+     (`deep_check`, `signing_key`, `profile`, `assume_role`, `shared_credentials_file`, `region`, any
+     credential or network setting: `deep_check` makes the AWS ruleset call AWS with the credentials it
+     is given). A block whose label, `source` or `version` does not match is not copied: its plugin is
+     not run, and the block is the finding below
+   - Each `rule` block whose label matches `^[a-z0-9_]+$` and whose attributes are literals (strings,
+     numbers, booleans, lists of them; no `${` and no function call)
 
-4. **TFLint**, when installed and the project configures it (`.tflint.hcl`) or its CI runs it:
-   `tflint --chdir=<root>` (or `tflint --recursive` from the repository root). Rulesets missing from
-   the plugin directory need `tflint --init`, which downloads them: ask as for validate, or report "not
-   run: rulesets not installed". Never pass `--fix`
+   The report line names each plugin the repository declares and which were copied. A `.tflint.d/` under
+   version control, in any ASCII letter case (`git -C <repo> ls-files -- ':(icase,glob)**/.tflint.d/**'`),
+   a `plugin_dir` in the repository's configuration, or a plugin block that fails the patterns becomes
+   an IAC-SEC-81 finding, Minor, Major when the change adds it: "committed lint plugin: runs for anyone
+   who lints the repository in place; the review never runs it":
 
-5. **Checkov**, when installed: `checkov -d <repo> --framework terraform --quiet --compact
-   --skip-download`. `--skip-download` keeps it from contacting the vendor's platform. Each failed check
-   is a *(tool)* finding for the triage; confirm it in the code like any other, and reject the ones the
-   project's rules or specification prescribe
+       env -i PATH="<tfdir>:/usr/bin:/bin" HOME=<work>/tf/home TMPDIR="${TMPDIR:-/tmp}" \
+         <tflint> --chdir=<work>/tf/src/<root> --config=<work>/tf/tflint.hcl
 
-6. **Never, without the user's explicit yes in this conversation**: `terraform plan` (reads live state
-   under the project's AWS profile), `terraform test` (run blocks apply unless they say
-   `command = plan`), `terraform init` in the repository, `terraform providers lock`. Never at all in
-   this skill: `apply`, `destroy`, `import`, `taint`, `untaint`, `state` subcommands, `force-unlock`,
-   `init -migrate-state`, `workspace new|delete`, mutating `aws` calls
+   A plugin missing from that directory ("Plugin "<name>" not found in <dir>") needs `tflint --init`,
+   which downloads it ("running `tflint --init` automatically downloads and installs the plugin") and so
+   runs code the repository chose: ask once, naming each `source` and `version`, and on yes point
+   `plugin_dir` at `<work>/tf/tflint-plugins`, never at the user's `~/.tflint.d/plugins`, add the proxy
+   variables, and run the same command with `--init` first. A plugin without a `source` cannot be
+   downloaded. On no, or with no plugin directory outside the repository: "not run: rulesets not
+   installed" (advisory, as before). Never pass `--fix`
+
+5. **Checkov**, in every review, only through SKILL.md step 3's command
+   (`iac-scan.py scan --snapshot <DIR> --stack terraform`), which finds the root modules above itself
+   (`checkov-gate.md` beside this file). Never run
+   `checkov` directly: on the repository it applies the project's own `.checkov.yaml` and its skips,
+   reads `.terraform/` and module sources outside the root, that configuration or the environment can
+   switch on external module downloads, and its result would not be this gate's. A Checkov that is missing or outside the supported range is "not
+   run" with the install remedy the script prints, never "clean"
+
+6. **Never in the repository, whatever the user answers**: `terraform init`, `plan`, `test`, `providers
+   lock`, `get`, `validate` or `tflint`. Each starts or installs what the root's `.terraform/`, the
+   working directory's `terraform.d/plugins` or `.tflint.d/plugins` and the inherited CLI configuration
+   hold, which a repository controls (check 3). Plan evidence is a plan output the user runs and pastes
+   (attached under `<DIR>/input/`, SKILL.md standing rules); give the user the exact command, the AWS
+   profile the project's CLAUDE.md names, and the warning that it starts the providers the root holds.
+   Never at all in this skill: `apply`, `destroy`, `import`, `taint`, `untaint`, `state` subcommands,
+   `force-unlock`, `init -migrate-state`, `workspace new|delete`, mutating `aws` calls
 
 A check of the gate that could not run is recorded the same way, `--status not-run --command "<the
 command>" --reason "<the reason quoted above>"` ("terraform <v> is older than required_version <c>",

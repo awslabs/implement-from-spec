@@ -84,7 +84,14 @@ The exact commands of the project's checks this change must pass (test, synth, n
 change-set diff commands per stack and for the whole app, and the expected result of each.
 
 ## 8. Dependencies
-Every new library or tool with its exact version and reason, or "none".
+Every new or changed library or tool with its exact version, reason and the file it goes into
+(`requirements.txt`, `requirements-dev.txt` and the lock file the project keeps, a Lambda asset
+directory's requirements file, or `pom.xml`); anything removed. Beside each one: where its version comes
+from (the specification, the app's dependency files, or "the plan's own choice"), and the dependency
+check's result (`dependency-audit.py check pypi:<name>==<version>` for a Python app,
+`check <group:artifact:version>` for a Java app), in one of three forms: "no advisory matches this
+version in the dataset of <date>"; the match, with its advisory ids, the reported fix and the open
+question or approval line that raises it; or "not checked (<reason>)". "none" when nothing changes.
 
 ## Review focus
 Inputs or failure modes the items imply that no task's tests exercise, for the reviewers.

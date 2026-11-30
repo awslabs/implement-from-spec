@@ -26,8 +26,8 @@ Modes
                       install is reported and left alone.
   --status            Prints what setup installed and the last journal entries.
 
-Rules: setup never replaces or downgrades an existing install (a too-old tool is reported, not
-touched); never installs into a project (project-local tools are reported); never runs sudo, su or a
+Rules: setup never replaces or downgrades an existing install (a too-old or unsupported tool is
+reported, not touched); never installs into a project (project-local tools are reported); never runs sudo, su or a
 captured password; never configures credentials. A PreToolUse hook (core/deps/install-ask-hook.py)
 asks the user before any --apply runs, even when the digest is supplied.
 
@@ -87,7 +87,7 @@ DIGEST_VERSION = 1      # bump when the digest's inputs change, so old confirmat
 DIGEST_LEN = 16         # hex characters of sha256 shown to the user
 SCRIPT_PREVIEW_LINES = 30
 GAPS = ("missing",)
-NOT_REPLACED = ("too-old", "unusable")
+NOT_REPLACED = ("too-old", "unsupported", "unusable")
 
 
 class Refusal(Exception):
@@ -247,7 +247,8 @@ def build_plan(args: argparse.Namespace, manifest: dict, system: dl.System, stat
             return True
         if row["status"] in NOT_REPLACED:
             not_replaced.append({"dep": name, "status": row["status"], "version": row["version"],
-                                 "minimum": row["minimum"], "path": row["path"]})
+                                 "minimum": row["minimum"], "maximum_exclusive": row.get("maximum_exclusive"),
+                                 "path": row["path"]})
             return False
         recipe, prereqs, reason = dl.choose_recipe(manifest, name, plat, rows, system, overrides.get(name))
         if recipe is None:
@@ -266,6 +267,7 @@ def build_plan(args: argparse.Namespace, manifest: dict, system: dl.System, stat
         action["verify"] = [dl.expand(a, dl.DETECT_VARIABLES)
                             for a in deps[name].get("verify", deps[name]["detect"]["command"])]
         action["minimum"] = (deps[name].get("minimum") or {}).get("version")
+        action["maximum_exclusive"] = (deps[name].get("maximum_exclusive") or {}).get("version")
         chosen[name] = action
         order.append(name)
         return True
@@ -353,14 +355,18 @@ def render_plan(plan: dict, previews: Dict[str, str]) -> str:
                 if prev:
                     lines.append(f"      first {SCRIPT_PREVIEW_LINES} lines:")
                     lines.extend(f"      | {ln}" for ln in prev.splitlines())
-        lines.append(f"   verify:    {dl.render_argv(act['verify'])}" + (f" (needs >= {act['minimum']})" if act["minimum"] else ""))
+        span = dl.supported_range(act["minimum"], act.get("maximum_exclusive"))
+        lines.append(f"   verify:    {dl.render_argv(act['verify'])}" + (f" (needs {span})" if span else ""))
         if act["owns"]:
             lines.append(f"   creates:   {', '.join(act['owns'])} (refused if any already exists)")
     if plan["not_replaced"]:
         lines += ["", "Not replaced (setup never replaces or downgrades an existing install):"]
         for n in plan["not_replaced"]:
-            need = f", needs >= {n['minimum']}" if n.get("minimum") else ""
-            lines.append(f"  - {n['dep']}: {n['status']} {n.get('version') or ''} at {n['path']}{need}; upgrade it through the channel that installed it")
+            span = dl.supported_range(n.get("minimum"), n.get("maximum_exclusive"))
+            need = f", needs {span}" if span else ""
+            remedy = ("install a release of that range" if n["status"] == "unsupported" else "upgrade it")
+            lines.append(f"  - {n['dep']}: {n['status']} {n.get('version') or ''} at {n['path']}{need}; {remedy} "
+                         "through the channel that installed it")
     if plan["blocked"]:
         lines += ["", "Blocked:"]
         lines += [f"  - {b['dep']}: {b['reason']}" for b in plan["blocked"]]

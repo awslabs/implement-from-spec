@@ -185,6 +185,27 @@ outcome: a finding count, `clean`, `not applicable (<the trigger not met>)`, `un
 context>)` or `needs runtime verification (<the check>)`. A group left `unsure` or needing runtime
 verification, or a `Groups:` line that leaves a group out, makes verification incomplete.
 
+**Infrastructure files in the change.** When the change also holds Terraform files, CloudFormation
+templates (a SAM template beside a Lambda function, for example) or CDK construct code, the review hands
+them to an IaC security reviewer (`reviewing-terraform-security` for Terraform, `iac-security-reviewer`
+for templates and CDK code), which works from the shared IaC catalogue, and registers the IaC reviews'
+gates as required gates of this review: the Checkov gate (`Checkov scan: pending`) for any of the three,
+and the Guard security baseline (`Guard security baseline: pending`) for templates or CDK code. They run
+after the dependency audit as in the IaC reviews ([terraform.md](terraform.md#security-checks),
+[cloudformation.md](cloudformation.md#security-checks), [cdk.md](cdk.md#security-checks)): one Checkov
+scan names every stack the hand-off covers (`--stack terraform,cloudformation`, for example), its entries
+are triaged under the catalogue's rules, and a red gate blocks the review until the code is fixed or you
+accept the entry. A hand-off gate that does not run, or covers the change in part, leaves verification
+incomplete: the review never reads complete without the scanners' results. This review synthesises
+nothing, so CDK code without a cloud assembly reads `not run (no synthesised assembly: ...)`. Checkov and
+cfn-guard come from `/implement-from-spec:setup terraform`, `cloudformation` or `cdk`. Terraform files
+handed off this way are not run through the Terraform declaration audit (IAC-DEP-01 to IAC-DEP-10,
+[terraform.md](terraform.md#security-checks)): the security reviewer still applies IAC-SEC-80
+(static credentials in provider blocks) and IAC-SEC-81 (unpinned module and provider sources, lock
+files) to them, and a Terraform review of those files runs the audit. A hand-off whose paths no scanner
+can read (a template dict inside a `.py` file, a CI workflow, a Packer file, documentation) dispatches
+the security reviewer alone: no Checkov or Guard gate is registered for it.
+
 Ask to "skip security" and the security reviewer is not dispatched: the report names the dimension as
 skipped at your request and verification is incomplete, because no other reviewer covers it. The
 dependency audit still runs.
@@ -664,8 +685,8 @@ Build tool and project:
   remedy of the first in the order above, and *Could not be evaluated* lists every gap (see "Maven" and
   "Gradle")
 - `no build file`:
-  - no pom.xml, no Gradle build and no Python lock, pin or dependency declaration file in `<dir>`: name
-    the directory that holds one with --project-dir (a directory with neither Java build files nor Python
+  - no pom.xml, no Gradle build, no Python lock, pin or dependency declaration file and no Terraform file
+    in `<dir>`: name the directory that holds one with --project-dir (a directory with neither Java build files nor Python
     sources; Python sources alone are audited as a Python project, see `docs/user-guide/python.md`)
   - no pom.xml in `<dir>`, which --build-tool maven names: name the build tool whose build files the
     project holds; for `--build-tool gradle`, no Gradle build in `<dir>`, which --build-tool gradle

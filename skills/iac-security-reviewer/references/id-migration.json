@@ -1,0 +1,630 @@
+{
+  "schema": "ifs-iac-id-migration/1",
+  "ids": [
+    {
+      "old": "TF-DEP-03",
+      "title": "terraform_remote_state as hidden cross-stack coupling",
+      "source": "skills/reviewing-terraform-changes/references/review-dimensions.md:326",
+      "disposition": "shared",
+      "new": [
+        "IAC-SEC-91"
+      ]
+    },
+    {
+      "old": "TF-DRF-01",
+      "title": "Inline blocks mixed with standalone resources for the same object",
+      "source": "skills/reviewing-terraform-changes/references/review-dimensions.md:837",
+      "disposition": "stays",
+      "new": []
+    },
+    {
+      "old": "TF-DRF-03",
+      "title": "Moving-target image lookups",
+      "source": "skills/reviewing-terraform-changes/references/review-dimensions.md:875",
+      "disposition": "partly",
+      "new": [
+        "IAC-SEC-53"
+      ]
+    },
+    {
+      "old": "TF-DRF-04",
+      "title": "Exclusive-management resources",
+      "source": "skills/reviewing-terraform-changes/references/review-dimensions.md:893",
+      "disposition": "stays",
+      "new": []
+    },
+    {
+      "old": "TF-IDM-02",
+      "title": "Instance keys unknown, unstable or sensitive",
+      "source": "skills/reviewing-terraform-changes/references/review-dimensions.md:776",
+      "disposition": "stays",
+      "new": []
+    },
+    {
+      "old": "TF-IDM-05",
+      "title": "Provisioners and script glue",
+      "source": "skills/reviewing-terraform-changes/references/review-dimensions.md:819",
+      "disposition": "shared",
+      "new": [
+        "IAC-SEC-82"
+      ]
+    },
+    {
+      "old": "TF-LIF-07",
+      "title": "Data store without prevent_destroy or deletion protection",
+      "source": "skills/reviewing-terraform-changes/references/review-dimensions.md:567",
+      "disposition": "stays",
+      "new": []
+    },
+    {
+      "old": "TF-MOD-06",
+      "title": "Child module configures a provider",
+      "source": "skills/reviewing-terraform-changes/references/review-dimensions.md:202",
+      "disposition": "stays",
+      "new": []
+    },
+    {
+      "old": "TF-MOD-09",
+      "title": "Module source and version not pinned",
+      "source": "skills/reviewing-terraform-changes/references/review-dimensions.md:246",
+      "disposition": "shared",
+      "new": [
+        "IAC-SEC-81"
+      ]
+    },
+    {
+      "old": "TF-PRV-03",
+      "title": "Constraint style and lock file",
+      "source": "skills/reviewing-terraform-changes/references/review-dimensions.md:940",
+      "disposition": "shared",
+      "new": [
+        "IAC-SEC-81"
+      ]
+    },
+    {
+      "old": "TF-PRV-04",
+      "title": "Provider configuration binding and hygiene",
+      "source": "skills/reviewing-terraform-changes/references/review-dimensions.md:964",
+      "disposition": "stays",
+      "new": []
+    },
+    {
+      "old": "TF-PRV-06",
+      "title": "Deprecated resources and arguments",
+      "source": "skills/reviewing-terraform-changes/references/review-dimensions.md:997",
+      "disposition": "partly",
+      "new": [
+        "IAC-SEC-52"
+      ]
+    },
+    {
+      "old": "TF-SEC-01",
+      "title": "Policies built as strings",
+      "source": "skills/reviewing-terraform-changes/references/review-dimensions.md:1026",
+      "disposition": "migrates",
+      "new": [
+        "IAC-SEC-08"
+      ]
+    },
+    {
+      "old": "TF-SEC-02",
+      "title": "Wildcard actions and resources",
+      "source": "skills/reviewing-terraform-changes/references/review-dimensions.md:1030",
+      "disposition": "migrates",
+      "new": [
+        "IAC-SEC-01"
+      ]
+    },
+    {
+      "old": "TF-SEC-03",
+      "title": "Escalation and credential-exposure actions",
+      "source": "skills/reviewing-terraform-changes/references/review-dimensions.md:1034",
+      "disposition": "split",
+      "new": [
+        "IAC-SEC-03",
+        "IAC-SEC-04",
+        "IAC-SEC-05"
+      ]
+    },
+    {
+      "old": "TF-SEC-04",
+      "title": "Open principals in trust and resource policies",
+      "source": "skills/reviewing-terraform-changes/references/review-dimensions.md:1039",
+      "disposition": "split",
+      "new": [
+        "IAC-SEC-11",
+        "IAC-SEC-14",
+        "IAC-SEC-15"
+      ]
+    },
+    {
+      "old": "TF-SEC-05",
+      "title": "Broad managed policies and attachments outside the attachment point",
+      "source": "skills/reviewing-terraform-changes/references/review-dimensions.md:1044",
+      "disposition": "split",
+      "new": [
+        "IAC-SEC-06",
+        "IAC-SEC-07"
+      ]
+    },
+    {
+      "old": "TF-SEC-06",
+      "title": "Secrets in configuration",
+      "source": "skills/reviewing-terraform-changes/references/review-dimensions.md:1049",
+      "disposition": "split",
+      "new": [
+        "IAC-SEC-60",
+        "IAC-SEC-80",
+        "IAC-SEC-48"
+      ]
+    },
+    {
+      "old": "TF-SEC-07",
+      "title": "Secrets persisted to state and unmarked sensitive values",
+      "source": "skills/reviewing-terraform-changes/references/review-dimensions.md:1054",
+      "disposition": "migrates",
+      "new": [
+        "IAC-SEC-64"
+      ]
+    },
+    {
+      "old": "TF-SEC-08",
+      "title": "Public exposure switches",
+      "source": "skills/reviewing-terraform-changes/references/review-dimensions.md:1058",
+      "disposition": "split",
+      "new": [
+        "IAC-SEC-40",
+        "IAC-SEC-20",
+        "IAC-SEC-42",
+        "IAC-SEC-44"
+      ]
+    },
+    {
+      "old": "TF-SEC-09",
+      "title": "Encryption, logging and recovery arguments",
+      "source": "skills/reviewing-terraform-changes/references/review-dimensions.md:1064",
+      "disposition": "split",
+      "new": [
+        "IAC-SEC-27",
+        "IAC-SEC-26",
+        "IAC-SEC-29",
+        "IAC-SEC-30",
+        "IAC-SEC-71",
+        "IAC-SEC-77"
+      ]
+    },
+    {
+      "old": "TF-STA-02",
+      "title": "Environments without separate state access boundaries",
+      "source": "skills/reviewing-terraform-changes/references/review-dimensions.md:411",
+      "disposition": "shared",
+      "new": [
+        "IAC-SEC-91"
+      ]
+    },
+    {
+      "old": "TF-STA-03",
+      "title": "Backend configuration",
+      "source": "skills/reviewing-terraform-changes/references/review-dimensions.md:429",
+      "disposition": "shared",
+      "new": [
+        "IAC-SEC-91"
+      ]
+    },
+    {
+      "old": "TF-STA-05",
+      "title": "Backend or state ownership changed without a migration procedure",
+      "source": "skills/reviewing-terraform-changes/references/review-dimensions.md:452",
+      "disposition": "stays",
+      "new": []
+    },
+    {
+      "old": "CFN-CR-05",
+      "title": "Secrets through a custom resource (security reviewer)",
+      "source": "skills/reviewing-cloudformation-changes/references/review-dimensions.md:870",
+      "disposition": "migrates",
+      "new": [
+        "IAC-SEC-62"
+      ]
+    },
+    {
+      "old": "CFN-CR-06",
+      "title": "Custom resource where a native type exists, or on a dying runtime",
+      "source": "skills/reviewing-cloudformation-changes/references/review-dimensions.md:874",
+      "disposition": "partly",
+      "new": [
+        "IAC-SEC-52"
+      ]
+    },
+    {
+      "old": "CFN-IAM-01",
+      "title": "Wildcards and Not-elements in inline policies",
+      "source": "skills/reviewing-cloudformation-changes/references/review-dimensions.md:1026",
+      "disposition": "split",
+      "new": [
+        "IAC-SEC-01",
+        "IAC-SEC-02",
+        "IAC-SEC-11"
+      ]
+    },
+    {
+      "old": "CFN-IAM-02",
+      "title": "iam:PassRole unscoped",
+      "source": "skills/reviewing-cloudformation-changes/references/review-dimensions.md:1030",
+      "disposition": "migrates",
+      "new": [
+        "IAC-SEC-03"
+      ]
+    },
+    {
+      "old": "CFN-IAM-03",
+      "title": "Managed policy choice",
+      "source": "skills/reviewing-cloudformation-changes/references/review-dimensions.md:1034",
+      "disposition": "migrates",
+      "new": [
+        "IAC-SEC-06"
+      ]
+    },
+    {
+      "old": "CFN-IAM-04",
+      "title": "Custom-named IAM resources",
+      "source": "skills/reviewing-cloudformation-changes/references/review-dimensions.md:1038",
+      "disposition": "retired",
+      "new": []
+    },
+    {
+      "old": "CFN-IAM-05",
+      "title": "Lambda permissions without source scoping",
+      "source": "skills/reviewing-cloudformation-changes/references/review-dimensions.md:1043",
+      "disposition": "migrates",
+      "new": [
+        "IAC-SEC-14"
+      ]
+    },
+    {
+      "old": "CFN-IAM-06",
+      "title": "Policies that lint cannot vouch for",
+      "source": "skills/reviewing-cloudformation-changes/references/review-dimensions.md:1047",
+      "disposition": "migrates",
+      "new": [
+        "IAC-SEC-10"
+      ]
+    },
+    {
+      "old": "CFN-OPS-03",
+      "title": "Stack policy for critical resources",
+      "source": "skills/reviewing-cloudformation-changes/references/review-dimensions.md:922",
+      "disposition": "stays",
+      "new": []
+    },
+    {
+      "old": "CFN-OPS-04",
+      "title": "Termination protection",
+      "source": "skills/reviewing-cloudformation-changes/references/review-dimensions.md:946",
+      "disposition": "stays",
+      "new": []
+    },
+    {
+      "old": "CFN-OPS-07",
+      "title": "Tagging and deployment role",
+      "source": "skills/reviewing-cloudformation-changes/references/review-dimensions.md:988",
+      "disposition": "shared",
+      "new": [
+        "IAC-SEC-87"
+      ]
+    },
+    {
+      "old": "CFN-REU-02",
+      "title": "Module version taken from the account default",
+      "source": "skills/reviewing-cloudformation-changes/references/review-dimensions.md:509",
+      "disposition": "stays",
+      "new": []
+    },
+    {
+      "old": "CFN-REU-03",
+      "title": "Custom macros and AWS::Include as opaque code",
+      "source": "skills/reviewing-cloudformation-changes/references/review-dimensions.md:523",
+      "disposition": "shared",
+      "new": [
+        "IAC-SEC-85"
+      ]
+    },
+    {
+      "old": "CFN-REU-05",
+      "title": "StackSet rollout and permission model",
+      "source": "skills/reviewing-cloudformation-changes/references/review-dimensions.md:561",
+      "disposition": "shared",
+      "new": [
+        "IAC-SEC-89"
+      ]
+    },
+    {
+      "old": "CFN-REU-07",
+      "title": "Mutable artifact behind an unchanged reference",
+      "source": "skills/reviewing-cloudformation-changes/references/review-dimensions.md:594",
+      "disposition": "stays",
+      "new": []
+    },
+    {
+      "old": "CFN-REU-08",
+      "title": "StackSet automatic deployment and account removal",
+      "source": "skills/reviewing-cloudformation-changes/references/review-dimensions.md:609",
+      "disposition": "stays",
+      "new": []
+    },
+    {
+      "old": "CFN-SEC-01",
+      "title": "Secrets as parameters",
+      "source": "skills/reviewing-cloudformation-changes/references/review-dimensions.md:1056",
+      "disposition": "migrates",
+      "new": [
+        "IAC-SEC-61"
+      ]
+    },
+    {
+      "old": "CFN-SEC-02",
+      "title": "Dynamic reference in the wrong place",
+      "source": "skills/reviewing-cloudformation-changes/references/review-dimensions.md:1060",
+      "disposition": "migrates",
+      "new": [
+        "IAC-SEC-62"
+      ]
+    },
+    {
+      "old": "CFN-SEC-03",
+      "title": "Secret resolved into a visible configuration",
+      "source": "skills/reviewing-cloudformation-changes/references/review-dimensions.md:1064",
+      "disposition": "migrates",
+      "new": [
+        "IAC-SEC-63"
+      ]
+    },
+    {
+      "old": "CFN-SEC-04",
+      "title": "Pinned secret versions and rotation assumptions",
+      "source": "skills/reviewing-cloudformation-changes/references/review-dimensions.md:1068",
+      "disposition": "migrates",
+      "new": [
+        "IAC-SEC-67"
+      ]
+    },
+    {
+      "old": "CFN-SEC-05",
+      "title": "Sensitive outputs",
+      "source": "skills/reviewing-cloudformation-changes/references/review-dimensions.md:1072",
+      "disposition": "migrates",
+      "new": [
+        "IAC-SEC-65"
+      ]
+    },
+    {
+      "old": "CFN-TPL-07",
+      "title": "Transform declaration and ordering",
+      "source": "skills/reviewing-cloudformation-changes/references/review-dimensions.md:460",
+      "disposition": "stays",
+      "new": []
+    },
+    {
+      "old": "CFN-TST-01",
+      "title": "Unjustified suppressions",
+      "source": "skills/reviewing-cloudformation-changes/references/review-dimensions.md:1078",
+      "disposition": "shared",
+      "new": [
+        "IAC-SEC-92"
+      ]
+    },
+    {
+      "old": "CFN-UPD-04",
+      "title": "Stateful resource without both policies",
+      "source": "skills/reviewing-cloudformation-changes/references/review-dimensions.md:671",
+      "disposition": "stays",
+      "new": []
+    },
+    {
+      "old": "CFN-UPD-06",
+      "title": "Resource-level deletion protection or recovery missing",
+      "source": "skills/reviewing-cloudformation-changes/references/review-dimensions.md:715",
+      "disposition": "stays",
+      "new": []
+    },
+    {
+      "old": "CDK-ENV-04",
+      "title": "Context cache not committed or edited by hand",
+      "source": "skills/reviewing-cdk-changes/references/review-dimensions.md:616",
+      "disposition": "stays",
+      "new": []
+    },
+    {
+      "old": "CDK-IAM-01",
+      "title": "Hand-written policy statements where a grant exists",
+      "source": "skills/reviewing-cdk-changes/references/review-dimensions.md:740",
+      "disposition": "split",
+      "new": [
+        "IAC-SEC-05",
+        "IAC-SEC-01"
+      ]
+    },
+    {
+      "old": "CDK-IAM-02",
+      "title": "Over-broad grants and wildcard statements",
+      "source": "skills/reviewing-cdk-changes/references/review-dimensions.md:744",
+      "disposition": "migrates",
+      "new": [
+        "IAC-SEC-01"
+      ]
+    },
+    {
+      "old": "CDK-IAM-03",
+      "title": "AWS managed policies on workload roles",
+      "source": "skills/reviewing-cdk-changes/references/review-dimensions.md:748",
+      "disposition": "migrates",
+      "new": [
+        "IAC-SEC-06"
+      ]
+    },
+    {
+      "old": "CDK-IAM-04",
+      "title": "Imported roles modified by the app",
+      "source": "skills/reviewing-cdk-changes/references/review-dimensions.md:752",
+      "disposition": "migrates",
+      "new": [
+        "IAC-SEC-07"
+      ]
+    },
+    {
+      "old": "CDK-IAM-05",
+      "title": "Grants and policy additions that silently do nothing",
+      "source": "skills/reviewing-cdk-changes/references/review-dimensions.md:756",
+      "disposition": "stays",
+      "new": []
+    },
+    {
+      "old": "CDK-IAM-06",
+      "title": "Principals broader than the caller",
+      "source": "skills/reviewing-cdk-changes/references/review-dimensions.md:771",
+      "disposition": "split",
+      "new": [
+        "IAC-SEC-11",
+        "IAC-SEC-12"
+      ]
+    },
+    {
+      "old": "CDK-IAM-07",
+      "title": "AwsCustomResource with ANY_RESOURCE",
+      "source": "skills/reviewing-cdk-changes/references/review-dimensions.md:775",
+      "disposition": "migrates",
+      "new": [
+        "IAC-SEC-01"
+      ]
+    },
+    {
+      "old": "CDK-IAM-08",
+      "title": "Deploy-time consumers that race their grant",
+      "source": "skills/reviewing-cdk-changes/references/review-dimensions.md:779",
+      "disposition": "stays",
+      "new": []
+    },
+    {
+      "old": "CDK-SEC-01",
+      "title": "Plain-text secrets in code, props or context",
+      "source": "skills/reviewing-cdk-changes/references/review-dimensions.md:798",
+      "disposition": "migrates",
+      "new": [
+        "IAC-SEC-60"
+      ]
+    },
+    {
+      "old": "CDK-SEC-02",
+      "title": "Secrets unwrapped into environment variables and strings",
+      "source": "skills/reviewing-cdk-changes/references/review-dimensions.md:802",
+      "disposition": "migrates",
+      "new": [
+        "IAC-SEC-63"
+      ]
+    },
+    {
+      "old": "CDK-SEC-03",
+      "title": "Sensitive values in CfnOutput",
+      "source": "skills/reviewing-cdk-changes/references/review-dimensions.md:806",
+      "disposition": "migrates",
+      "new": [
+        "IAC-SEC-65"
+      ]
+    },
+    {
+      "old": "CDK-SEC-04",
+      "title": "S3 exposure, transport and encryption",
+      "source": "skills/reviewing-cdk-changes/references/review-dimensions.md:810",
+      "disposition": "split",
+      "new": [
+        "IAC-SEC-20",
+        "IAC-SEC-22",
+        "IAC-SEC-25",
+        "IAC-SEC-29",
+        "IAC-SEC-30",
+        "IAC-SEC-32"
+      ]
+    },
+    {
+      "old": "CDK-SEC-05",
+      "title": "Network exposure through security groups",
+      "source": "skills/reviewing-cdk-changes/references/review-dimensions.md:816",
+      "disposition": "split",
+      "new": [
+        "IAC-SEC-40",
+        "IAC-SEC-46"
+      ]
+    },
+    {
+      "old": "CDK-SEC-06",
+      "title": "Unauthenticated endpoints",
+      "source": "skills/reviewing-cdk-changes/references/review-dimensions.md:820",
+      "disposition": "migrates",
+      "new": [
+        "IAC-SEC-54"
+      ]
+    },
+    {
+      "old": "CDK-SEC-07",
+      "title": "Secret rotation not picked up by consumers",
+      "source": "skills/reviewing-cdk-changes/references/review-dimensions.md:824",
+      "disposition": "migrates",
+      "new": [
+        "IAC-SEC-67"
+      ]
+    },
+    {
+      "old": "CDK-SEC-08",
+      "title": "cdk-nag acknowledgements that hide findings",
+      "source": "skills/reviewing-cdk-changes/references/review-dimensions.md:828",
+      "disposition": "migrates",
+      "new": [
+        "IAC-SEC-92"
+      ]
+    },
+    {
+      "old": "CDK-STA-04",
+      "title": "Removal policy left implicit",
+      "source": "skills/reviewing-cdk-changes/references/review-dimensions.md:477",
+      "disposition": "stays",
+      "new": []
+    },
+    {
+      "old": "CDK-STA-05",
+      "title": "DESTROY or auto-delete on kept data, or gated by a flag",
+      "source": "skills/reviewing-cdk-changes/references/review-dimensions.md:500",
+      "disposition": "stays",
+      "new": []
+    },
+    {
+      "old": "CDK-STA-07",
+      "title": "Deletion and termination protection missing",
+      "source": "skills/reviewing-cdk-changes/references/review-dimensions.md:536",
+      "disposition": "stays",
+      "new": []
+    },
+    {
+      "old": "CDK-SYN-07",
+      "title": "Asset paths broader than the asset",
+      "source": "skills/reviewing-cdk-changes/references/review-dimensions.md:938",
+      "disposition": "shared",
+      "new": [
+        "IAC-SEC-68"
+      ]
+    },
+    {
+      "old": "CDK-SYN-09",
+      "title": "Bundling that depends on the build machine",
+      "source": "skills/reviewing-cdk-changes/references/review-dimensions.md:967",
+      "disposition": "stays",
+      "new": []
+    },
+    {
+      "old": "CDK-SYN-11",
+      "title": "Synthesizer and bootstrap contract changes",
+      "source": "skills/reviewing-cdk-changes/references/review-dimensions.md:999",
+      "disposition": "stays",
+      "new": []
+    }
+  ]
+}

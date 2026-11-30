@@ -1,0 +1,2751 @@
+# Unit tests for security-baseline.guard. Each case lists the rules its input reaches; a rule left out
+# selects no resource of the input and evaluates SKIP. A FAIL of a *_UNRESOLVED rule is the unknown
+# outcome: the expectations below pin that an intrinsic, an inherited value or a transform never makes
+# the finding rule pass on its own. Intrinsics are written in the expanded form Guard reads
+# (troubleshooting.html); shapes follow the CloudFormation Template Reference pages the rule file cites.
+---
+- name: template without resources skips every resource rule
+  input:
+    Resources:
+      Queue:
+        Type: AWS::SQS::Queue
+  expectations:
+    rules:
+      S3_PUBLIC_ACCESS_BLOCK_ALL_TRUE: SKIP
+      S3_PUBLIC_ACCESS_BLOCK_UNRESOLVED: SKIP
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE: SKIP
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE_UNRESOLVED: SKIP
+      RDS_STORAGE_ENCRYPTED: SKIP
+      RDS_STORAGE_ENCRYPTED_UNRESOLVED: SKIP
+      LAUNCH_TEMPLATE_IMDSV2_REQUIRED: SKIP
+      LAUNCH_TEMPLATE_IMDSV2_UNRESOLVED: SKIP
+      STATEFUL_RESOURCE_RETENTION: SKIP
+      STATEFUL_RESOURCE_RETENTION_UNRESOLVED: SKIP
+      SECRET_PROPERTY_LITERAL: SKIP
+      SECRET_PROPERTY_LITERAL_UNRESOLVED: SKIP
+      TEMPLATE_TRANSFORM_UNRESOLVED: PASS
+
+# IAC-SEC-20: S3 Block Public Access
+
+- name: bucket blocking all public access, Boolean values, passes
+  input:
+    Resources:
+      Bucket:
+        Type: AWS::S3::Bucket
+        DeletionPolicy: Retain
+        UpdateReplacePolicy: Retain
+        Properties:
+          PublicAccessBlockConfiguration:
+            BlockPublicAcls: true
+            BlockPublicPolicy: true
+            IgnorePublicAcls: true
+            RestrictPublicBuckets: true
+  expectations:
+    rules:
+      S3_PUBLIC_ACCESS_BLOCK_ALL_TRUE: PASS
+      S3_PUBLIC_ACCESS_BLOCK_UNRESOLVED: PASS
+      STATEFUL_RESOURCE_RETENTION: PASS
+      STATEFUL_RESOURCE_RETENTION_UNRESOLVED: PASS
+      TEMPLATE_TRANSFORM_UNRESOLVED: PASS
+
+- name: bucket blocking all public access, string values, passes
+  input:
+    Resources:
+      Bucket:
+        Type: AWS::S3::Bucket
+        DeletionPolicy: Retain
+        UpdateReplacePolicy: Retain
+        Properties:
+          PublicAccessBlockConfiguration:
+            BlockPublicAcls: "true"
+            BlockPublicPolicy: "True"
+            IgnorePublicAcls: "true"
+            RestrictPublicBuckets: "true"
+  expectations:
+    rules:
+      S3_PUBLIC_ACCESS_BLOCK_ALL_TRUE: PASS
+      S3_PUBLIC_ACCESS_BLOCK_UNRESOLVED: PASS
+
+- name: bucket without a public access block configuration is left to the reviewer (S3 default)
+  input:
+    Resources:
+      Bucket:
+        Type: AWS::S3::Bucket
+        DeletionPolicy: Retain
+        UpdateReplacePolicy: Retain
+  expectations:
+    rules:
+      S3_PUBLIC_ACCESS_BLOCK_ALL_TRUE: SKIP
+      S3_PUBLIC_ACCESS_BLOCK_UNRESOLVED: PASS
+
+- name: a flag set to false fails ALL_TRUE
+  input:
+    Resources:
+      Bucket:
+        Type: AWS::S3::Bucket
+        DeletionPolicy: Retain
+        UpdateReplacePolicy: Retain
+        Properties:
+          PublicAccessBlockConfiguration:
+            BlockPublicAcls: true
+            BlockPublicPolicy: false
+            IgnorePublicAcls: true
+            RestrictPublicBuckets: true
+  expectations:
+    rules:
+      S3_PUBLIC_ACCESS_BLOCK_ALL_TRUE: FAIL
+      S3_PUBLIC_ACCESS_BLOCK_UNRESOLVED: PASS
+
+- name: a flag left out of a declared configuration fails ALL_TRUE
+  input:
+    Resources:
+      Bucket:
+        Type: AWS::S3::Bucket
+        DeletionPolicy: Retain
+        UpdateReplacePolicy: Retain
+        Properties:
+          PublicAccessBlockConfiguration:
+            BlockPublicAcls: true
+            BlockPublicPolicy: true
+            IgnorePublicAcls: true
+  expectations:
+    rules:
+      S3_PUBLIC_ACCESS_BLOCK_ALL_TRUE: FAIL
+      S3_PUBLIC_ACCESS_BLOCK_UNRESOLVED: PASS
+
+- name: one bucket of two with public policies allowed fails ALL_TRUE
+  input:
+    Resources:
+      Private:
+        Type: AWS::S3::Bucket
+        DeletionPolicy: Retain
+        UpdateReplacePolicy: Retain
+        Properties:
+          PublicAccessBlockConfiguration:
+            BlockPublicAcls: true
+            BlockPublicPolicy: true
+            IgnorePublicAcls: true
+            RestrictPublicBuckets: true
+      Reports:
+        Type: AWS::S3::Bucket
+        DeletionPolicy: Retain
+        UpdateReplacePolicy: Retain
+        Properties:
+          PublicAccessBlockConfiguration:
+            BlockPublicAcls: true
+            BlockPublicPolicy: false
+            IgnorePublicAcls: true
+            RestrictPublicBuckets: false
+  expectations:
+    rules:
+      S3_PUBLIC_ACCESS_BLOCK_ALL_TRUE: FAIL
+      S3_PUBLIC_ACCESS_BLOCK_UNRESOLVED: PASS
+
+- name: a flag given by Ref is unknown, not a pass
+  input:
+    Parameters:
+      BlockPolicies:
+        Type: String
+    Resources:
+      Bucket:
+        Type: AWS::S3::Bucket
+        DeletionPolicy: Retain
+        UpdateReplacePolicy: Retain
+        Properties:
+          PublicAccessBlockConfiguration:
+            BlockPublicAcls: true
+            BlockPublicPolicy:
+              Ref: BlockPolicies
+            IgnorePublicAcls: true
+            RestrictPublicBuckets: true
+  expectations:
+    rules:
+      S3_PUBLIC_ACCESS_BLOCK_ALL_TRUE: PASS
+      S3_PUBLIC_ACCESS_BLOCK_UNRESOLVED: FAIL
+
+- name: a configuration chosen by Fn::If is unknown, not a pass
+  input:
+    Conditions:
+      IsPublic:
+        Fn::Equals: [a, b]
+    Resources:
+      Bucket:
+        Type: AWS::S3::Bucket
+        DeletionPolicy: Retain
+        UpdateReplacePolicy: Retain
+        Properties:
+          PublicAccessBlockConfiguration:
+            Fn::If:
+              - IsPublic
+              - Ref: AWS::NoValue
+              - BlockPublicAcls: true
+                BlockPublicPolicy: true
+                IgnorePublicAcls: true
+                RestrictPublicBuckets: true
+  expectations:
+    rules:
+      S3_PUBLIC_ACCESS_BLOCK_ALL_TRUE: SKIP
+      S3_PUBLIC_ACCESS_BLOCK_UNRESOLVED: FAIL
+
+# IAC-SEC-40: security group ingress from anywhere, inline entries
+
+- name: HTTPS from anywhere passes
+  input:
+    Resources:
+      WebSg:
+        Type: AWS::EC2::SecurityGroup
+        Properties:
+          GroupDescription: web
+          SecurityGroupIngress:
+            - IpProtocol: tcp
+              FromPort: 443
+              ToPort: 443
+              CidrIp: 0.0.0.0/0
+  expectations:
+    rules:
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE: PASS
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE_UNRESOLVED: PASS
+
+- name: SSH from anywhere fails
+  input:
+    Resources:
+      BastionSg:
+        Type: AWS::EC2::SecurityGroup
+        Properties:
+          GroupDescription: bastion
+          SecurityGroupIngress:
+            - IpProtocol: tcp
+              FromPort: 22
+              ToPort: 22
+              CidrIp: 0.0.0.0/0
+  expectations:
+    rules:
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE: FAIL
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE_UNRESOLVED: PASS
+
+- name: SSH from a private range selects no entry from anywhere and skips
+  input:
+    Resources:
+      BastionSg:
+        Type: AWS::EC2::SecurityGroup
+        Properties:
+          GroupDescription: bastion
+          SecurityGroupIngress:
+            - IpProtocol: tcp
+              FromPort: 22
+              ToPort: 22
+              CidrIp: 10.0.0.0/8
+  expectations:
+    rules:
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE: SKIP
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE_UNRESOLVED: PASS
+
+- name: an enclosing port range from anywhere fails
+  input:
+    Resources:
+      WideSg:
+        Type: AWS::EC2::SecurityGroup
+        Properties:
+          GroupDescription: wide
+          SecurityGroupIngress:
+            - IpProtocol: tcp
+              FromPort: 0
+              ToPort: 65535
+              CidrIp: 0.0.0.0/0
+  expectations:
+    rules:
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE: FAIL
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE_UNRESOLVED: PASS
+
+- name: ports written as strings enclosing MySQL fail
+  input:
+    Resources:
+      DbSg:
+        Type: AWS::EC2::SecurityGroup
+        Properties:
+          GroupDescription: db
+          SecurityGroupIngress:
+            - IpProtocol: tcp
+              FromPort: "3000"
+              ToPort: "4000"
+              CidrIp: 0.0.0.0/0
+  expectations:
+    rules:
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE: FAIL
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE_UNRESOLVED: PASS
+
+- name: ports written as strings outside the exposed list pass
+  input:
+    Resources:
+      WebSg:
+        Type: AWS::EC2::SecurityGroup
+        Properties:
+          GroupDescription: web
+          SecurityGroupIngress:
+            - IpProtocol: tcp
+              FromPort: "80"
+              ToPort: "443"
+              CidrIp: 0.0.0.0/0
+  expectations:
+    rules:
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE: PASS
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE_UNRESOLVED: PASS
+
+- name: protocol -1 as a string from anywhere fails
+  input:
+    Resources:
+      OpenSg:
+        Type: AWS::EC2::SecurityGroup
+        Properties:
+          GroupDescription: open
+          SecurityGroupIngress:
+            - IpProtocol: "-1"
+              CidrIp: 0.0.0.0/0
+  expectations:
+    rules:
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE: FAIL
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE_UNRESOLVED: PASS
+
+- name: protocol -1 as a number from anywhere fails
+  input:
+    Resources:
+      OpenSg:
+        Type: AWS::EC2::SecurityGroup
+        Properties:
+          GroupDescription: open
+          SecurityGroupIngress:
+            - IpProtocol: -1
+              FromPort: 443
+              ToPort: 443
+              CidrIp: 0.0.0.0/0
+  expectations:
+    rules:
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE: FAIL
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE_UNRESOLVED: PASS
+
+- name: a protocol number EC2 opens on all ports fails
+  input:
+    Resources:
+      EspSg:
+        Type: AWS::EC2::SecurityGroup
+        Properties:
+          GroupDescription: esp
+          SecurityGroupIngress:
+            - IpProtocol: "50"
+              CidrIp: 0.0.0.0/0
+  expectations:
+    rules:
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE: FAIL
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE_UNRESOLVED: PASS
+
+- name: protocol number 6 as a string on HTTPS from anywhere is tcp and passes
+  input:
+    Resources:
+      WebSg:
+        Type: AWS::EC2::SecurityGroup
+        Properties:
+          GroupDescription: web
+          SecurityGroupIngress:
+            - IpProtocol: "6"
+              FromPort: 443
+              ToPort: 443
+              CidrIp: 0.0.0.0/0
+  expectations:
+    rules:
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE: PASS
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE_UNRESOLVED: PASS
+
+- name: protocol number 6 as a number on SSH from anywhere is tcp and fails
+  input:
+    Resources:
+      BastionSg:
+        Type: AWS::EC2::SecurityGroup
+        Properties:
+          GroupDescription: bastion
+          SecurityGroupIngress:
+            - IpProtocol: 6
+              FromPort: 22
+              ToPort: 22
+              CidrIp: 0.0.0.0/0
+  expectations:
+    rules:
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE: FAIL
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE_UNRESOLVED: PASS
+
+- name: protocol number 17 on RDP from any IPv6 address is udp and fails
+  input:
+    Resources:
+      RdpIngress:
+        Type: AWS::EC2::SecurityGroupIngress
+        Properties:
+          GroupId: sg-0123456789abcdef0
+          IpProtocol: 17
+          FromPort: 3389
+          ToPort: 3389
+          CidrIpv6: "::/0"
+  expectations:
+    rules:
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE: FAIL
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE_UNRESOLVED: PASS
+
+- name: protocol numbers 1 and 58 from anywhere are icmp and icmpv6 and pass
+  input:
+    Resources:
+      PingSg:
+        Type: AWS::EC2::SecurityGroup
+        Properties:
+          GroupDescription: ping
+          SecurityGroupIngress:
+            - IpProtocol: 1
+              FromPort: -1
+              ToPort: -1
+              CidrIp: 0.0.0.0/0
+            - IpProtocol: "58"
+              FromPort: -1
+              ToPort: -1
+              CidrIpv6: "::/0"
+  expectations:
+    rules:
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE: PASS
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE_UNRESOLVED: PASS
+
+- name: protocol number 6 from anywhere with a port given by Ref is unknown
+  input:
+    Parameters:
+      ServicePort:
+        Type: Number
+    Resources:
+      ServiceSg:
+        Type: AWS::EC2::SecurityGroup
+        Properties:
+          GroupDescription: service
+          SecurityGroupIngress:
+            - IpProtocol: "6"
+              FromPort:
+                Ref: ServicePort
+              ToPort:
+                Ref: ServicePort
+              CidrIp: 0.0.0.0/0
+  expectations:
+    rules:
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE: PASS
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE_UNRESOLVED: FAIL
+
+- name: RDP from any IPv6 address fails
+  input:
+    Resources:
+      RdpSg:
+        Type: AWS::EC2::SecurityGroup
+        Properties:
+          GroupDescription: rdp
+          SecurityGroupIngress:
+            - IpProtocol: tcp
+              FromPort: 3389
+              ToPort: 3389
+              CidrIpv6: "::/0"
+  expectations:
+    rules:
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE: FAIL
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE_UNRESOLVED: PASS
+
+- name: UDP to RDP from anywhere fails
+  input:
+    Resources:
+      RdpSg:
+        Type: AWS::EC2::SecurityGroup
+        Properties:
+          GroupDescription: rdp
+          SecurityGroupIngress:
+            - IpProtocol: UDP
+              FromPort: 3389
+              ToPort: 3389
+              CidrIp: 0.0.0.0/0
+  expectations:
+    rules:
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE: FAIL
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE_UNRESOLVED: PASS
+
+- name: ICMP from anywhere passes
+  input:
+    Resources:
+      PingSg:
+        Type: AWS::EC2::SecurityGroup
+        Properties:
+          GroupDescription: ping
+          SecurityGroupIngress:
+            - IpProtocol: icmp
+              FromPort: -1
+              ToPort: -1
+              CidrIp: 0.0.0.0/0
+  expectations:
+    rules:
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE: PASS
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE_UNRESOLVED: PASS
+
+- name: one violating entry among safe ones fails
+  input:
+    Resources:
+      MixedSg:
+        Type: AWS::EC2::SecurityGroup
+        Properties:
+          GroupDescription: mixed
+          SecurityGroupIngress:
+            - IpProtocol: tcp
+              FromPort: 443
+              ToPort: 443
+              CidrIp: 0.0.0.0/0
+            - IpProtocol: tcp
+              FromPort: 5432
+              ToPort: 5432
+              CidrIpv6: "::/0"
+            - IpProtocol: tcp
+              FromPort: 22
+              ToPort: 22
+              SourceSecurityGroupId: sg-0123456789abcdef0
+  expectations:
+    rules:
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE: FAIL
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE_UNRESOLVED: PASS
+
+- name: a source given by Ref on SSH is unknown, not a pass
+  input:
+    Parameters:
+      AdminCidr:
+        Type: String
+    Resources:
+      BastionSg:
+        Type: AWS::EC2::SecurityGroup
+        Properties:
+          GroupDescription: bastion
+          SecurityGroupIngress:
+            - IpProtocol: tcp
+              FromPort: 22
+              ToPort: 22
+              CidrIp:
+                Ref: AdminCidr
+  expectations:
+    rules:
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE: SKIP
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE_UNRESOLVED: FAIL
+
+- name: a source given by Ref on HTTPS cannot expose a listed port and is resolved
+  input:
+    Parameters:
+      ClientCidr:
+        Type: String
+    Resources:
+      WebSg:
+        Type: AWS::EC2::SecurityGroup
+        Properties:
+          GroupDescription: web
+          SecurityGroupIngress:
+            - IpProtocol: tcp
+              FromPort: 443
+              ToPort: 443
+              CidrIp:
+                Ref: ClientCidr
+  expectations:
+    rules:
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE: SKIP
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE_UNRESOLVED: PASS
+
+- name: a port given by Ref from anywhere is unknown
+  input:
+    Parameters:
+      ServicePort:
+        Type: Number
+    Resources:
+      ServiceSg:
+        Type: AWS::EC2::SecurityGroup
+        Properties:
+          GroupDescription: service
+          SecurityGroupIngress:
+            - IpProtocol: tcp
+              FromPort:
+                Ref: ServicePort
+              ToPort:
+                Ref: ServicePort
+              CidrIp: 0.0.0.0/0
+  expectations:
+    rules:
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE: PASS
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE_UNRESOLVED: FAIL
+
+- name: a protocol given by Fn::If from anywhere is unknown
+  input:
+    Conditions:
+      Wide:
+        Fn::Equals: [a, b]
+    Resources:
+      ServiceSg:
+        Type: AWS::EC2::SecurityGroup
+        Properties:
+          GroupDescription: service
+          SecurityGroupIngress:
+            - IpProtocol:
+                Fn::If: [Wide, "-1", tcp]
+              FromPort: 443
+              ToPort: 443
+              CidrIp: 0.0.0.0/0
+  expectations:
+    rules:
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE: PASS
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE_UNRESOLVED: FAIL
+
+- name: an entry chosen by Fn::If is unknown
+  input:
+    Conditions:
+      Debug:
+        Fn::Equals: [a, b]
+    Resources:
+      ServiceSg:
+        Type: AWS::EC2::SecurityGroup
+        Properties:
+          GroupDescription: service
+          SecurityGroupIngress:
+            - IpProtocol: tcp
+              FromPort: 443
+              ToPort: 443
+              CidrIp: 0.0.0.0/0
+            - Fn::If:
+                - Debug
+                - IpProtocol: tcp
+                  FromPort: 22
+                  ToPort: 22
+                  CidrIp: 0.0.0.0/0
+                - Ref: AWS::NoValue
+  expectations:
+    rules:
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE: PASS
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE_UNRESOLVED: FAIL
+
+- name: an ingress list chosen by Fn::If is unknown
+  input:
+    Conditions:
+      Debug:
+        Fn::Equals: [a, b]
+    Resources:
+      ServiceSg:
+        Type: AWS::EC2::SecurityGroup
+        Properties:
+          GroupDescription: service
+          SecurityGroupIngress:
+            Fn::If:
+              - Debug
+              - - IpProtocol: "-1"
+                  CidrIp: 0.0.0.0/0
+              - Ref: AWS::NoValue
+  expectations:
+    rules:
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE_UNRESOLVED: FAIL
+
+- name: a prefix list source on all protocols is unknown
+  input:
+    Resources:
+      PartnerSg:
+        Type: AWS::EC2::SecurityGroup
+        Properties:
+          GroupDescription: partners
+          SecurityGroupIngress:
+            - IpProtocol: "-1"
+              SourcePrefixListId: pl-0123456789abcdef0
+  expectations:
+    rules:
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE: SKIP
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE_UNRESOLVED: FAIL
+
+- name: tcp from anywhere without a port range is unknown
+  input:
+    Resources:
+      BrokenSg:
+        Type: AWS::EC2::SecurityGroup
+        Properties:
+          GroupDescription: broken
+          SecurityGroupIngress:
+            - IpProtocol: tcp
+              CidrIp: 0.0.0.0/0
+  expectations:
+    rules:
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE: PASS
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE_UNRESOLVED: FAIL
+
+- name: a group without ingress entries is resolved
+  input:
+    Resources:
+      EgressOnlySg:
+        Type: AWS::EC2::SecurityGroup
+        Properties:
+          GroupDescription: egress only
+  expectations:
+    rules:
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE_UNRESOLVED: PASS
+
+# IAC-SEC-40: standalone AWS::EC2::SecurityGroupIngress resources
+
+- name: standalone SSH from anywhere fails
+  input:
+    Resources:
+      SshIngress:
+        Type: AWS::EC2::SecurityGroupIngress
+        Properties:
+          GroupId: sg-0123456789abcdef0
+          IpProtocol: tcp
+          FromPort: 22
+          ToPort: 22
+          CidrIp: 0.0.0.0/0
+  expectations:
+    rules:
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE: FAIL
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE_UNRESOLVED: PASS
+
+- name: standalone HTTPS from anywhere passes
+  input:
+    Resources:
+      HttpsIngress:
+        Type: AWS::EC2::SecurityGroupIngress
+        Properties:
+          GroupId: sg-0123456789abcdef0
+          IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+  expectations:
+    rules:
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE: PASS
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE_UNRESOLVED: PASS
+
+- name: standalone all protocols from any IPv6 address fails
+  input:
+    Resources:
+      OpenIngress:
+        Type: AWS::EC2::SecurityGroupIngress
+        Properties:
+          GroupId: sg-0123456789abcdef0
+          IpProtocol: "-1"
+          CidrIpv6: "::/0"
+  expectations:
+    rules:
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE: FAIL
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE_UNRESOLVED: PASS
+
+- name: standalone Redis with a source chosen by Fn::If is unknown
+  input:
+    Conditions:
+      Open:
+        Fn::Equals: [a, b]
+    Resources:
+      RedisIngress:
+        Type: AWS::EC2::SecurityGroupIngress
+        Properties:
+          GroupId: sg-0123456789abcdef0
+          IpProtocol: tcp
+          FromPort: 6379
+          ToPort: 6379
+          CidrIp:
+            Fn::If: [Open, 0.0.0.0/0, 10.0.0.0/16]
+  expectations:
+    rules:
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE: SKIP
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE_UNRESOLVED: FAIL
+
+- name: standalone and inline resources are both checked
+  input:
+    Resources:
+      WebSg:
+        Type: AWS::EC2::SecurityGroup
+        Properties:
+          GroupDescription: web
+          SecurityGroupIngress:
+            - IpProtocol: tcp
+              FromPort: 443
+              ToPort: 443
+              CidrIp: 0.0.0.0/0
+      PostgresIngress:
+        Type: AWS::EC2::SecurityGroupIngress
+        Properties:
+          GroupId: sg-0123456789abcdef0
+          IpProtocol: tcp
+          FromPort: 5000
+          ToPort: 6000
+          CidrIp: 0.0.0.0/0
+  expectations:
+    rules:
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE: FAIL
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE_UNRESOLVED: PASS
+
+# IAC-SEC-27: RDS storage encryption
+
+- name: encrypted standalone DB instance passes
+  input:
+    Resources:
+      Db:
+        Type: AWS::RDS::DBInstance
+        UpdateReplacePolicy: Snapshot
+        Properties:
+          Engine: postgres
+          StorageEncrypted: true
+  expectations:
+    rules:
+      RDS_STORAGE_ENCRYPTED: PASS
+      RDS_STORAGE_ENCRYPTED_UNRESOLVED: PASS
+      STATEFUL_RESOURCE_RETENTION: PASS
+      STATEFUL_RESOURCE_RETENTION_UNRESOLVED: PASS
+
+- name: DB instance without StorageEncrypted fails
+  input:
+    Resources:
+      Db:
+        Type: AWS::RDS::DBInstance
+        UpdateReplacePolicy: Snapshot
+        Properties:
+          Engine: mysql
+  expectations:
+    rules:
+      RDS_STORAGE_ENCRYPTED: FAIL
+      RDS_STORAGE_ENCRYPTED_UNRESOLVED: PASS
+
+- name: DB instance with StorageEncrypted "false" fails
+  input:
+    Resources:
+      Db:
+        Type: AWS::RDS::DBInstance
+        UpdateReplacePolicy: Snapshot
+        Properties:
+          Engine: mysql
+          StorageEncrypted: "false"
+  expectations:
+    rules:
+      RDS_STORAGE_ENCRYPTED: FAIL
+      RDS_STORAGE_ENCRYPTED_UNRESOLVED: PASS
+
+- name: Aurora member instance is skipped; the cluster decides
+  input:
+    Resources:
+      Cluster:
+        Type: AWS::RDS::DBCluster
+        UpdateReplacePolicy: Snapshot
+        Properties:
+          Engine: aurora-postgresql
+          StorageEncrypted: true
+      Writer:
+        Type: AWS::RDS::DBInstance
+        Properties:
+          Engine: aurora-postgresql
+          DBClusterIdentifier:
+            Ref: Cluster
+  expectations:
+    rules:
+      RDS_STORAGE_ENCRYPTED: PASS
+      RDS_STORAGE_ENCRYPTED_UNRESOLVED: PASS
+      STATEFUL_RESOURCE_RETENTION: PASS
+      STATEFUL_RESOURCE_RETENTION_UNRESOLVED: PASS
+
+- name: a Ref to a resource that is not a DB cluster does not establish membership
+  input:
+    Resources:
+      Cluster:
+        Type: Custom::ClusterName
+        Properties:
+          ServiceToken: arn:aws:lambda:us-east-1:111122223333:function:name
+      Writer:
+        Type: AWS::RDS::DBInstance
+        Properties:
+          Engine: postgres
+          DBClusterIdentifier:
+            Ref: Cluster
+  expectations:
+    rules:
+      RDS_STORAGE_ENCRYPTED: SKIP
+      RDS_STORAGE_ENCRYPTED_UNRESOLVED: FAIL
+      STATEFUL_RESOURCE_RETENTION_UNRESOLVED: FAIL
+
+- name: an empty literal cluster identifier is a standalone instance and is checked
+  input:
+    Resources:
+      Inst:
+        Type: AWS::RDS::DBInstance
+        Properties:
+          DBInstanceClass: db.t3.micro
+          Engine: mysql
+          AllocatedStorage: "20"
+          DBClusterIdentifier: ""
+  expectations:
+    rules:
+      RDS_STORAGE_ENCRYPTED: FAIL
+      RDS_STORAGE_ENCRYPTED_UNRESOLVED: PASS
+      STATEFUL_RESOURCE_RETENTION: FAIL
+      STATEFUL_RESOURCE_RETENTION_UNRESOLVED: FAIL
+
+- name: a cluster identifier given by Ref to a parameter whose Default is empty is unknown
+  input:
+    Parameters:
+      ClusterId:
+        Type: String
+        Default: ""
+    Resources:
+      Inst:
+        Type: AWS::RDS::DBInstance
+        Properties:
+          DBInstanceClass: db.t3.micro
+          Engine: mysql
+          AllocatedStorage: "20"
+          DBClusterIdentifier:
+            Ref: ClusterId
+  expectations:
+    rules:
+      RDS_STORAGE_ENCRYPTED: SKIP
+      RDS_STORAGE_ENCRYPTED_UNRESOLVED: FAIL
+      STATEFUL_RESOURCE_RETENTION: SKIP
+      STATEFUL_RESOURCE_RETENTION_UNRESOLVED: FAIL
+
+- name: member instance with a literal cluster identifier is skipped; the cluster decides
+  input:
+    Resources:
+      Writer:
+        Type: AWS::RDS::DBInstance
+        Properties:
+          Engine: aurora-mysql
+          DBClusterIdentifier: orders-cluster
+  expectations:
+    rules:
+      RDS_STORAGE_ENCRYPTED: SKIP
+      RDS_STORAGE_ENCRYPTED_UNRESOLVED: SKIP
+      STATEFUL_RESOURCE_RETENTION: SKIP
+      STATEFUL_RESOURCE_RETENTION_UNRESOLVED: SKIP
+
+- name: a cluster identifier chosen by Fn::If with AWS::NoValue leaves membership unknown, not skipped
+  input:
+    Conditions:
+      UseCluster:
+        Fn::Equals: [a, b]
+    Resources:
+      Db:
+        Type: AWS::RDS::DBInstance
+        Properties:
+          Engine: postgres
+          DBClusterIdentifier:
+            Fn::If:
+              - UseCluster
+              - Ref: Cluster
+              - Ref: AWS::NoValue
+  expectations:
+    rules:
+      RDS_STORAGE_ENCRYPTED: SKIP
+      RDS_STORAGE_ENCRYPTED_UNRESOLVED: FAIL
+      STATEFUL_RESOURCE_RETENTION: SKIP
+      STATEFUL_RESOURCE_RETENTION_UNRESOLVED: FAIL
+
+- name: a conditional cluster identifier on an instance safe outside a cluster is resolved
+  input:
+    Conditions:
+      UseCluster:
+        Fn::Equals: [a, b]
+    Resources:
+      Db:
+        Type: AWS::RDS::DBInstance
+        DeletionPolicy: Snapshot
+        UpdateReplacePolicy: Snapshot
+        Properties:
+          Engine: postgres
+          StorageEncrypted: true
+          DBClusterIdentifier:
+            Fn::If:
+              - UseCluster
+              - Ref: Cluster
+              - Ref: AWS::NoValue
+  expectations:
+    rules:
+      RDS_STORAGE_ENCRYPTED: SKIP
+      RDS_STORAGE_ENCRYPTED_UNRESOLVED: PASS
+      STATEFUL_RESOURCE_RETENTION: SKIP
+      STATEFUL_RESOURCE_RETENTION_UNRESOLVED: PASS
+
+- name: a conditional cluster identifier on an instance restored from a snapshot is unknown
+  input:
+    Conditions:
+      UseCluster:
+        Fn::Equals: [a, b]
+    Resources:
+      Db:
+        Type: AWS::RDS::DBInstance
+        DeletionPolicy: Snapshot
+        UpdateReplacePolicy: Snapshot
+        Properties:
+          Engine: postgres
+          StorageEncrypted: true
+          DBSnapshotIdentifier: arn:aws:rds:us-east-1:111122223333:snapshot:seed
+          DBClusterIdentifier:
+            Fn::If:
+              - UseCluster
+              - Ref: Cluster
+              - Ref: AWS::NoValue
+  expectations:
+    rules:
+      RDS_STORAGE_ENCRYPTED_UNRESOLVED: FAIL
+      STATEFUL_RESOURCE_RETENTION_UNRESOLVED: PASS
+
+- name: a cluster identifier of Ref AWS::NoValue is a standalone instance and is checked
+  input:
+    Resources:
+      Db:
+        Type: AWS::RDS::DBInstance
+        Properties:
+          Engine: mysql
+          DBClusterIdentifier:
+            Ref: AWS::NoValue
+  expectations:
+    rules:
+      RDS_STORAGE_ENCRYPTED: FAIL
+      RDS_STORAGE_ENCRYPTED_UNRESOLVED: PASS
+      STATEFUL_RESOURCE_RETENTION: FAIL
+      STATEFUL_RESOURCE_RETENTION_UNRESOLVED: PASS
+
+- name: StorageEncrypted chosen by Fn::If is unknown
+  input:
+    Conditions:
+      IsProd:
+        Fn::Equals: [a, b]
+    Resources:
+      Db:
+        Type: AWS::RDS::DBInstance
+        UpdateReplacePolicy: Snapshot
+        Properties:
+          Engine: postgres
+          StorageEncrypted:
+            Fn::If: [IsProd, true, false]
+  expectations:
+    rules:
+      RDS_STORAGE_ENCRYPTED: PASS
+      RDS_STORAGE_ENCRYPTED_UNRESOLVED: FAIL
+
+- name: read replica inherits encryption and is unknown
+  input:
+    Resources:
+      Replica:
+        Type: AWS::RDS::DBInstance
+        UpdateReplacePolicy: Snapshot
+        Properties:
+          SourceDBInstanceIdentifier:
+            Ref: Primary
+  expectations:
+    rules:
+      RDS_STORAGE_ENCRYPTED_UNRESOLVED: FAIL
+
+- name: encrypted DB cluster passes
+  input:
+    Resources:
+      Cluster:
+        Type: AWS::RDS::DBCluster
+        UpdateReplacePolicy: Snapshot
+        Properties:
+          Engine: aurora-postgresql
+          StorageEncrypted: "true"
+  expectations:
+    rules:
+      RDS_STORAGE_ENCRYPTED: PASS
+      RDS_STORAGE_ENCRYPTED_UNRESOLVED: PASS
+
+- name: DB cluster without StorageEncrypted fails
+  input:
+    Resources:
+      Cluster:
+        Type: AWS::RDS::DBCluster
+        UpdateReplacePolicy: Snapshot
+        Properties:
+          Engine: aurora-mysql
+  expectations:
+    rules:
+      RDS_STORAGE_ENCRYPTED: FAIL
+      RDS_STORAGE_ENCRYPTED_UNRESOLVED: PASS
+
+- name: DB cluster restored from a snapshot is unknown
+  input:
+    Resources:
+      Cluster:
+        Type: AWS::RDS::DBCluster
+        UpdateReplacePolicy: Snapshot
+        Properties:
+          Engine: aurora-mysql
+          SnapshotIdentifier: arn:aws:rds:us-east-1:111122223333:cluster-snapshot:seed
+  expectations:
+    rules:
+      RDS_STORAGE_ENCRYPTED_UNRESOLVED: FAIL
+
+# IAC-SEC-47: IMDSv2 on launch templates
+
+- name: launch template requiring IMDSv2 passes
+  input:
+    Resources:
+      Template:
+        Type: AWS::EC2::LaunchTemplate
+        Properties:
+          LaunchTemplateData:
+            MetadataOptions:
+              HttpTokens: required
+              HttpPutResponseHopLimit: 1
+  expectations:
+    rules:
+      LAUNCH_TEMPLATE_IMDSV2_REQUIRED: PASS
+      LAUNCH_TEMPLATE_IMDSV2_UNRESOLVED: PASS
+
+- name: launch template with HttpTokens optional fails
+  input:
+    Resources:
+      Template:
+        Type: AWS::EC2::LaunchTemplate
+        Properties:
+          LaunchTemplateData:
+            MetadataOptions:
+              HttpTokens: optional
+  expectations:
+    rules:
+      LAUNCH_TEMPLATE_IMDSV2_REQUIRED: FAIL
+      LAUNCH_TEMPLATE_IMDSV2_UNRESOLVED: PASS
+
+- name: launch template without MetadataOptions fails
+  input:
+    Resources:
+      Template:
+        Type: AWS::EC2::LaunchTemplate
+        Properties:
+          LaunchTemplateData:
+            InstanceType: t3.micro
+  expectations:
+    rules:
+      LAUNCH_TEMPLATE_IMDSV2_REQUIRED: FAIL
+      LAUNCH_TEMPLATE_IMDSV2_UNRESOLVED: PASS
+
+- name: launch template with the metadata endpoint disabled passes
+  input:
+    Resources:
+      Template:
+        Type: AWS::EC2::LaunchTemplate
+        Properties:
+          LaunchTemplateData:
+            MetadataOptions:
+              HttpEndpoint: disabled
+              HttpTokens: optional
+  expectations:
+    rules:
+      LAUNCH_TEMPLATE_IMDSV2_REQUIRED: PASS
+      LAUNCH_TEMPLATE_IMDSV2_UNRESOLVED: PASS
+
+- name: HttpTokens given by Ref is unknown
+  input:
+    Parameters:
+      Tokens:
+        Type: String
+    Resources:
+      Template:
+        Type: AWS::EC2::LaunchTemplate
+        Properties:
+          LaunchTemplateData:
+            MetadataOptions:
+              HttpTokens:
+                Ref: Tokens
+  expectations:
+    rules:
+      LAUNCH_TEMPLATE_IMDSV2_REQUIRED: PASS
+      LAUNCH_TEMPLATE_IMDSV2_UNRESOLVED: FAIL
+
+- name: HttpTokens missing with HttpEndpoint given by Ref is unknown, never a pass
+  input:
+    Parameters:
+      EndpointMode:
+        Type: String
+    Resources:
+      Template:
+        Type: AWS::EC2::LaunchTemplate
+        Properties:
+          LaunchTemplateData:
+            MetadataOptions:
+              HttpEndpoint:
+                Ref: EndpointMode
+  expectations:
+    rules:
+      LAUNCH_TEMPLATE_IMDSV2_REQUIRED: PASS
+      LAUNCH_TEMPLATE_IMDSV2_UNRESOLVED: FAIL
+
+- name: HttpTokens optional with HttpEndpoint given by Ref is unknown
+  input:
+    Parameters:
+      EndpointMode:
+        Type: String
+    Resources:
+      Template:
+        Type: AWS::EC2::LaunchTemplate
+        Properties:
+          LaunchTemplateData:
+            MetadataOptions:
+              HttpTokens: optional
+              HttpEndpoint:
+                Ref: EndpointMode
+  expectations:
+    rules:
+      LAUNCH_TEMPLATE_IMDSV2_REQUIRED: PASS
+      LAUNCH_TEMPLATE_IMDSV2_UNRESOLVED: FAIL
+
+- name: HttpTokens required makes an HttpEndpoint given by Ref irrelevant
+  input:
+    Parameters:
+      EndpointMode:
+        Type: String
+    Resources:
+      Template:
+        Type: AWS::EC2::LaunchTemplate
+        Properties:
+          LaunchTemplateData:
+            MetadataOptions:
+              HttpTokens: required
+              HttpEndpoint:
+                Ref: EndpointMode
+  expectations:
+    rules:
+      LAUNCH_TEMPLATE_IMDSV2_REQUIRED: PASS
+      LAUNCH_TEMPLATE_IMDSV2_UNRESOLVED: PASS
+
+- name: MetadataOptions chosen by Fn::If is unknown
+  input:
+    Conditions:
+      Legacy:
+        Fn::Equals: [a, b]
+    Resources:
+      Template:
+        Type: AWS::EC2::LaunchTemplate
+        Properties:
+          LaunchTemplateData:
+            MetadataOptions:
+              Fn::If:
+                - Legacy
+                - HttpTokens: optional
+                - HttpTokens: required
+  expectations:
+    rules:
+      LAUNCH_TEMPLATE_IMDSV2_REQUIRED: SKIP
+      LAUNCH_TEMPLATE_IMDSV2_UNRESOLVED: FAIL
+
+# IAC-SEC-34: retention of data-holding resources
+
+- name: table retained on deletion and replacement passes
+  input:
+    Resources:
+      Table:
+        Type: AWS::DynamoDB::Table
+        DeletionPolicy: Retain
+        UpdateReplacePolicy: Retain
+  expectations:
+    rules:
+      STATEFUL_RESOURCE_RETENTION: PASS
+      STATEFUL_RESOURCE_RETENTION_UNRESOLVED: PASS
+
+- name: table without either policy fails
+  input:
+    Resources:
+      Table:
+        Type: AWS::DynamoDB::Table
+  expectations:
+    rules:
+      STATEFUL_RESOURCE_RETENTION: FAIL
+      STATEFUL_RESOURCE_RETENTION_UNRESOLVED: PASS
+
+- name: table retained on deletion but not on replacement fails
+  input:
+    Resources:
+      Table:
+        Type: AWS::DynamoDB::Table
+        DeletionPolicy: RetainExceptOnCreate
+  expectations:
+    rules:
+      STATEFUL_RESOURCE_RETENTION: FAIL
+      STATEFUL_RESOURCE_RETENTION_UNRESOLVED: PASS
+
+- name: UpdateReplacePolicy Snapshot on a table, which cannot be snapshotted, fails
+  input:
+    Resources:
+      Table:
+        Type: AWS::DynamoDB::Table
+        DeletionPolicy: Retain
+        UpdateReplacePolicy: Snapshot
+  expectations:
+    rules:
+      STATEFUL_RESOURCE_RETENTION: FAIL
+      STATEFUL_RESOURCE_RETENTION_UNRESOLVED: PASS
+
+- name: DeletionPolicy Snapshot on a table, which cannot be snapshotted, fails
+  input:
+    Resources:
+      Table:
+        Type: AWS::DynamoDB::Table
+        DeletionPolicy: Snapshot
+        UpdateReplacePolicy: Retain
+  expectations:
+    rules:
+      STATEFUL_RESOURCE_RETENTION: FAIL
+      STATEFUL_RESOURCE_RETENTION_UNRESOLVED: PASS
+
+- name: Snapshot on both policies of an EBS volume passes
+  input:
+    Resources:
+      Volume:
+        Type: AWS::EC2::Volume
+        DeletionPolicy: Snapshot
+        UpdateReplacePolicy: Snapshot
+        Properties:
+          AvailabilityZone: us-east-1a
+          Size: 10
+  expectations:
+    rules:
+      STATEFUL_RESOURCE_RETENTION: PASS
+      STATEFUL_RESOURCE_RETENTION_UNRESOLVED: PASS
+
+- name: UpdateReplacePolicy Snapshot on a DocumentDB cluster is unknown (the two attribute pages disagree)
+  input:
+    Resources:
+      Cluster:
+        Type: AWS::DocDB::DBCluster
+        DeletionPolicy: Snapshot
+        UpdateReplacePolicy: Snapshot
+  expectations:
+    rules:
+      STATEFUL_RESOURCE_RETENTION: PASS
+      STATEFUL_RESOURCE_RETENTION_UNRESOLVED: FAIL
+
+- name: DocumentDB cluster retained on replacement and snapshotted on deletion passes
+  input:
+    Resources:
+      Cluster:
+        Type: AWS::DocDB::DBCluster
+        DeletionPolicy: Snapshot
+        UpdateReplacePolicy: Retain
+  expectations:
+    rules:
+      STATEFUL_RESOURCE_RETENTION: PASS
+      STATEFUL_RESOURCE_RETENTION_UNRESOLVED: PASS
+
+- name: a MemoryDB cluster without retention policies fails
+  input:
+    Resources:
+      Store:
+        Type: AWS::MemoryDB::Cluster
+        Properties:
+          ClusterName: orders
+          NodeType: db.t4g.small
+          ACLName: open-access
+  expectations:
+    rules:
+      STATEFUL_RESOURCE_RETENTION: FAIL
+      STATEFUL_RESOURCE_RETENTION_UNRESOLVED: PASS
+
+- name: Snapshot on a MemoryDB cluster, a type neither attribute page lists, fails
+  input:
+    Resources:
+      Store:
+        Type: AWS::MemoryDB::Cluster
+        DeletionPolicy: Snapshot
+        UpdateReplacePolicy: Snapshot
+        Properties:
+          ClusterName: orders
+          NodeType: db.t4g.small
+          ACLName: open-access
+  expectations:
+    rules:
+      STATEFUL_RESOURCE_RETENTION: FAIL
+      STATEFUL_RESOURCE_RETENTION_UNRESOLVED: PASS
+
+- name: a MemoryDB cluster retained on deletion and replacement passes
+  input:
+    Resources:
+      Store:
+        Type: AWS::MemoryDB::Cluster
+        DeletionPolicy: Retain
+        UpdateReplacePolicy: Retain
+        Properties:
+          ClusterName: orders
+          NodeType: db.t4g.small
+          ACLName: open-access
+  expectations:
+    rules:
+      STATEFUL_RESOURCE_RETENTION: PASS
+      STATEFUL_RESOURCE_RETENTION_UNRESOLVED: PASS
+
+- name: explicit DeletionPolicy Delete fails
+  input:
+    Resources:
+      Key:
+        Type: AWS::KMS::Key
+        DeletionPolicy: Delete
+        UpdateReplacePolicy: Retain
+  expectations:
+    rules:
+      STATEFUL_RESOURCE_RETENTION: FAIL
+      STATEFUL_RESOURCE_RETENTION_UNRESOLVED: PASS
+
+- name: RDS cluster relies on its Snapshot deletion default but needs UpdateReplacePolicy
+  input:
+    Resources:
+      Cluster:
+        Type: AWS::RDS::DBCluster
+        Properties:
+          Engine: aurora-postgresql
+          StorageEncrypted: true
+  expectations:
+    rules:
+      RDS_STORAGE_ENCRYPTED: PASS
+      STATEFUL_RESOURCE_RETENTION: FAIL
+      STATEFUL_RESOURCE_RETENTION_UNRESOLVED: PASS
+
+- name: RDS cluster with DeletionPolicy Delete fails
+  input:
+    Resources:
+      Cluster:
+        Type: AWS::RDS::DBCluster
+        DeletionPolicy: Delete
+        UpdateReplacePolicy: Snapshot
+        Properties:
+          Engine: aurora-postgresql
+          StorageEncrypted: true
+  expectations:
+    rules:
+      STATEFUL_RESOURCE_RETENTION: FAIL
+
+- name: a type outside the stateful list is skipped
+  input:
+    Resources:
+      Topic:
+        Type: AWS::SNS::Topic
+  expectations:
+    rules:
+      STATEFUL_RESOURCE_RETENTION: SKIP
+      STATEFUL_RESOURCE_RETENTION_UNRESOLVED: SKIP
+
+- name: a policy given by Fn::If under the language extensions transform is unknown
+  input:
+    Transform: AWS::LanguageExtensions
+    Conditions:
+      IsProd:
+        Fn::Equals: [a, b]
+    Resources:
+      Table:
+        Type: AWS::DynamoDB::Table
+        DeletionPolicy:
+          Fn::If: [IsProd, Retain, Delete]
+        UpdateReplacePolicy: Retain
+  expectations:
+    rules:
+      STATEFUL_RESOURCE_RETENTION: PASS
+      STATEFUL_RESOURCE_RETENTION_UNRESOLVED: FAIL
+      TEMPLATE_TRANSFORM_UNRESOLVED: FAIL
+
+# IAC-SEC-60: literal secrets in secret-bearing properties. The literals are placeholder-shaped
+# (<...>): the rule treats every literal alike, and the shape keeps secret scanners from reading this
+# test file as holding a credential.
+
+- name: DB instance with a literal MasterUserPassword fails
+  input:
+    Resources:
+      Db:
+        Type: AWS::RDS::DBInstance
+        UpdateReplacePolicy: Snapshot
+        Properties:
+          Engine: mysql
+          StorageEncrypted: true
+          MasterUsername: admin
+          MasterUserPassword: <literal-master-password>
+  expectations:
+    rules:
+      SECRET_PROPERTY_LITERAL: FAIL
+      SECRET_PROPERTY_LITERAL_UNRESOLVED: PASS
+
+- name: a literal number as MasterUserPassword fails
+  input:
+    Resources:
+      Db:
+        Type: AWS::RDS::DBInstance
+        UpdateReplacePolicy: Snapshot
+        Properties:
+          Engine: mysql
+          StorageEncrypted: true
+          MasterUserPassword: 1000000001
+  expectations:
+    rules:
+      SECRET_PROPERTY_LITERAL: FAIL
+      SECRET_PROPERTY_LITERAL_UNRESOLVED: PASS
+
+- name: literal master passwords on a DB cluster, a DocumentDB cluster and a Redshift cluster fail
+  input:
+    Resources:
+      Aurora:
+        Type: AWS::RDS::DBCluster
+        UpdateReplacePolicy: Snapshot
+        Properties:
+          Engine: aurora-postgresql
+          StorageEncrypted: true
+          MasterUserPassword: <literal-aurora-password>
+      Docs:
+        Type: AWS::DocDB::DBCluster
+        DeletionPolicy: Snapshot
+        UpdateReplacePolicy: Snapshot
+        Properties:
+          MasterUserPassword: <literal-docdb-password>
+      Warehouse:
+        Type: AWS::Redshift::Cluster
+        DeletionPolicy: Snapshot
+        UpdateReplacePolicy: Snapshot
+        Properties:
+          ClusterType: single-node
+          DBName: dev
+          MasterUsername: admin
+          NodeType: ra3.large
+          MasterUserPassword: <literal-redshift-password>
+  expectations:
+    rules:
+      SECRET_PROPERTY_LITERAL: FAIL
+      SECRET_PROPERTY_LITERAL_UNRESOLVED: PASS
+
+- name: a literal AuthToken on a replication group fails
+  input:
+    Resources:
+      Cache:
+        Type: AWS::ElastiCache::ReplicationGroup
+        DeletionPolicy: Snapshot
+        UpdateReplacePolicy: Snapshot
+        Properties:
+          ReplicationGroupDescription: cache
+          TransitEncryptionEnabled: true
+          AuthToken: <literal-auth-token-of-16-chars>
+  expectations:
+    rules:
+      SECRET_PROPERTY_LITERAL: FAIL
+      SECRET_PROPERTY_LITERAL_UNRESOLVED: PASS
+
+- name: a literal directory Admin Password fails
+  input:
+    Resources:
+      Directory:
+        Type: AWS::DirectoryService::MicrosoftAD
+        Properties:
+          Name: corp.example.com
+          Password: <literal-directory-password>
+          VpcSettings:
+            SubnetIds: [subnet-0123456789abcdef0, subnet-0123456789abcdef1]
+            VpcId: vpc-0123456789abcdef0
+  expectations:
+    rules:
+      SECRET_PROPERTY_LITERAL: FAIL
+      SECRET_PROPERTY_LITERAL_UNRESOLVED: PASS
+
+- name: a literal IAM user LoginProfile Password fails
+  input:
+    Resources:
+      User:
+        Type: AWS::IAM::User
+        Properties:
+          LoginProfile:
+            Password: <literal-console-password>
+            PasswordResetRequired: true
+  expectations:
+    rules:
+      SECRET_PROPERTY_LITERAL: FAIL
+      SECRET_PROPERTY_LITERAL_UNRESOLVED: PASS
+
+- name: one literal among dynamic references still fails
+  input:
+    Resources:
+      Referenced:
+        Type: AWS::IAM::User
+        Properties:
+          LoginProfile:
+            Password: "{{resolve:ssm-secure:ConsolePassword:3}}"
+      Literal:
+        Type: AWS::DirectoryService::MicrosoftAD
+        Properties:
+          Name: corp.example.com
+          Password: <literal-directory-password>
+          VpcSettings:
+            SubnetIds: [subnet-0123456789abcdef0, subnet-0123456789abcdef1]
+            VpcId: vpc-0123456789abcdef0
+  expectations:
+    rules:
+      SECRET_PROPERTY_LITERAL: FAIL
+      SECRET_PROPERTY_LITERAL_UNRESOLVED: PASS
+
+- name: Secrets Manager and ssm-secure dynamic references pass
+  input:
+    Resources:
+      Db:
+        Type: AWS::RDS::DBInstance
+        UpdateReplacePolicy: Snapshot
+        Properties:
+          Engine: mysql
+          StorageEncrypted: true
+          MasterUsername: "{{resolve:secretsmanager:MySecret:SecretString:username}}"
+          MasterUserPassword: "{{resolve:secretsmanager:MySecret:SecretString:password}}"
+      Cache:
+        Type: AWS::ElastiCache::ReplicationGroup
+        DeletionPolicy: Snapshot
+        UpdateReplacePolicy: Snapshot
+        Properties:
+          ReplicationGroupDescription: cache
+          TransitEncryptionEnabled: true
+          AuthToken: "{{resolve:secretsmanager:arn:aws:secretsmanager:us-west-2:111122223333:secret:CacheToken}}"
+      User:
+        Type: AWS::IAM::User
+        Properties:
+          LoginProfile:
+            Password: "{{resolve:ssm-secure:IAMUserPassword:10}}"
+  expectations:
+    rules:
+      SECRET_PROPERTY_LITERAL: PASS
+      SECRET_PROPERTY_LITERAL_UNRESOLVED: PASS
+
+- name: a password given by Ref to a parameter passes; NoEcho is the reviewer's to judge
+  input:
+    Parameters:
+      DirectoryAdminPassword:
+        Type: String
+        NoEcho: true
+    Resources:
+      Directory:
+        Type: AWS::DirectoryService::MicrosoftAD
+        Properties:
+          Name: corp.example.com
+          Password:
+            Ref: DirectoryAdminPassword
+          VpcSettings:
+            SubnetIds: [subnet-0123456789abcdef0, subnet-0123456789abcdef1]
+            VpcId: vpc-0123456789abcdef0
+  expectations:
+    rules:
+      SECRET_PROPERTY_LITERAL: PASS
+      SECRET_PROPERTY_LITERAL_UNRESOLVED: PASS
+
+- name: CDK's three-part Fn::Join around a secret's Ref passes
+  input:
+    Resources:
+      DbSecret:
+        Type: AWS::SecretsManager::Secret
+        DeletionPolicy: Retain
+        UpdateReplacePolicy: Retain
+      Db:
+        Type: AWS::RDS::DBInstance
+        UpdateReplacePolicy: Snapshot
+        Properties:
+          Engine: mysql
+          StorageEncrypted: true
+          MasterUserPassword:
+            Fn::Join:
+              - ""
+              - - "{{resolve:secretsmanager:"
+                - Ref: DbSecret
+                - ":SecretString:password::}}"
+  expectations:
+    rules:
+      SECRET_PROPERTY_LITERAL: PASS
+      SECRET_PROPERTY_LITERAL_UNRESOLVED: PASS
+
+- name: a database whose password the service manages passes (no MasterUserPassword)
+  input:
+    Resources:
+      Db:
+        Type: AWS::RDS::DBInstance
+        UpdateReplacePolicy: Snapshot
+        Properties:
+          Engine: mysql
+          StorageEncrypted: true
+          MasterUsername: admin
+          ManageMasterUserPassword: true
+  expectations:
+    rules:
+      SECRET_PROPERTY_LITERAL: SKIP
+      SECRET_PROPERTY_LITERAL_UNRESOLVED: SKIP
+
+- name: a password built by Fn::Sub is unknown
+  input:
+    Parameters:
+      Suffix:
+        Type: String
+    Resources:
+      Db:
+        Type: AWS::RDS::DBInstance
+        UpdateReplacePolicy: Snapshot
+        Properties:
+          Engine: mysql
+          StorageEncrypted: true
+          MasterUserPassword:
+            Fn::Sub: "<literal-prefix>-${Suffix}"
+  expectations:
+    rules:
+      SECRET_PROPERTY_LITERAL: PASS
+      SECRET_PROPERTY_LITERAL_UNRESOLVED: FAIL
+
+- name: a secure reference built by Fn::Sub is unknown too
+  input:
+    Resources:
+      DbSecret:
+        Type: AWS::SecretsManager::Secret
+        DeletionPolicy: Retain
+        UpdateReplacePolicy: Retain
+      Db:
+        Type: AWS::RDS::DBInstance
+        UpdateReplacePolicy: Snapshot
+        Properties:
+          Engine: mysql
+          StorageEncrypted: true
+          MasterUserPassword:
+            Fn::Sub: "{{resolve:secretsmanager:${DbSecret}:SecretString:password}}"
+  expectations:
+    rules:
+      SECRET_PROPERTY_LITERAL: PASS
+      SECRET_PROPERTY_LITERAL_UNRESOLVED: FAIL
+
+- name: Fn::Join with a literal part after the reference is unknown
+  input:
+    Resources:
+      DbSecret:
+        Type: AWS::SecretsManager::Secret
+        DeletionPolicy: Retain
+        UpdateReplacePolicy: Retain
+      Db:
+        Type: AWS::RDS::DBInstance
+        UpdateReplacePolicy: Snapshot
+        Properties:
+          Engine: mysql
+          StorageEncrypted: true
+          MasterUserPassword:
+            Fn::Join:
+              - ""
+              - - "{{resolve:secretsmanager:"
+                - Ref: DbSecret
+                - ":SecretString:password::}}"
+                - <literal-suffix>
+  expectations:
+    rules:
+      SECRET_PROPERTY_LITERAL: PASS
+      SECRET_PROPERTY_LITERAL_UNRESOLVED: FAIL
+
+- name: Fn::Join whose closing part holds text after the reference is unknown
+  input:
+    Resources:
+      DbSecret:
+        Type: AWS::SecretsManager::Secret
+        DeletionPolicy: Retain
+        UpdateReplacePolicy: Retain
+      Db:
+        Type: AWS::RDS::DBInstance
+        UpdateReplacePolicy: Snapshot
+        Properties:
+          Engine: mysql
+          StorageEncrypted: true
+          MasterUserPassword:
+            Fn::Join:
+              - ""
+              - - "{{resolve:secretsmanager:"
+                - Ref: DbSecret
+                - ":SecretString:password::}}<literal-suffix>"
+  expectations:
+    rules:
+      SECRET_PROPERTY_LITERAL: PASS
+      SECRET_PROPERTY_LITERAL_UNRESOLVED: FAIL
+
+- name: Fn::Join with a non-empty delimiter is unknown
+  input:
+    Resources:
+      DbSecret:
+        Type: AWS::SecretsManager::Secret
+        DeletionPolicy: Retain
+        UpdateReplacePolicy: Retain
+      Db:
+        Type: AWS::RDS::DBInstance
+        UpdateReplacePolicy: Snapshot
+        Properties:
+          Engine: mysql
+          StorageEncrypted: true
+          MasterUserPassword:
+            Fn::Join:
+              - "-"
+              - - "{{resolve:secretsmanager:"
+                - Ref: DbSecret
+                - ":SecretString:password::}}"
+  expectations:
+    rules:
+      SECRET_PROPERTY_LITERAL: PASS
+      SECRET_PROPERTY_LITERAL_UNRESOLVED: FAIL
+
+# The middle part of the three-part Fn::Join passes only as {"Ref": "<LogicalId>"} of a resource: each
+# shape below could close the reference and append literal text ("DbSecret}}<literal-suffix>").
+
+- name: Fn::Join whose middle part is an Fn::Sub that closes the reference is unknown
+  input:
+    Resources:
+      DbSecret:
+        Type: AWS::SecretsManager::Secret
+        DeletionPolicy: Retain
+        UpdateReplacePolicy: Retain
+      Db:
+        Type: AWS::RDS::DBInstance
+        UpdateReplacePolicy: Snapshot
+        Properties:
+          Engine: mysql
+          StorageEncrypted: true
+          MasterUserPassword:
+            Fn::Join:
+              - ""
+              - - "{{resolve:secretsmanager:"
+                - Fn::Sub: "${DbSecret}:SecretString:password::}}<literal-suffix>{{resolve:secretsmanager:${DbSecret}"
+                - ":SecretString:password::}}"
+  expectations:
+    rules:
+      SECRET_PROPERTY_LITERAL: PASS
+      SECRET_PROPERTY_LITERAL_UNRESOLVED: FAIL
+
+- name: Fn::Join whose middle part is a nested Fn::Join is unknown
+  input:
+    Resources:
+      DbSecret:
+        Type: AWS::SecretsManager::Secret
+        DeletionPolicy: Retain
+        UpdateReplacePolicy: Retain
+      Db:
+        Type: AWS::RDS::DBInstance
+        UpdateReplacePolicy: Snapshot
+        Properties:
+          Engine: mysql
+          StorageEncrypted: true
+          MasterUserPassword:
+            Fn::Join:
+              - ""
+              - - "{{resolve:secretsmanager:"
+                - Fn::Join:
+                    - ""
+                    - - Ref: DbSecret
+                      - "}}<literal-suffix>"
+                - ":SecretString:password::}}"
+  expectations:
+    rules:
+      SECRET_PROPERTY_LITERAL: PASS
+      SECRET_PROPERTY_LITERAL_UNRESOLVED: FAIL
+
+- name: Fn::Join whose middle part is chosen by Fn::If is unknown
+  input:
+    Conditions:
+      IsProd:
+        Fn::Equals: [a, b]
+    Resources:
+      DbSecret:
+        Type: AWS::SecretsManager::Secret
+        DeletionPolicy: Retain
+        UpdateReplacePolicy: Retain
+      Db:
+        Type: AWS::RDS::DBInstance
+        UpdateReplacePolicy: Snapshot
+        Properties:
+          Engine: mysql
+          StorageEncrypted: true
+          MasterUserPassword:
+            Fn::Join:
+              - ""
+              - - "{{resolve:secretsmanager:"
+                - Fn::If:
+                    - IsProd
+                    - Ref: DbSecret
+                    - "DbSecret}}<literal-suffix>"
+                - ":SecretString:password::}}"
+  expectations:
+    rules:
+      SECRET_PROPERTY_LITERAL: PASS
+      SECRET_PROPERTY_LITERAL_UNRESOLVED: FAIL
+
+- name: Fn::Join whose middle part is a Ref to a parameter is unknown (its Default is template text)
+  input:
+    Parameters:
+      SecretName:
+        Type: String
+        Default: "DbSecret:SecretString:password::}}<literal-suffix>{{resolve:secretsmanager:DbSecret"
+    Resources:
+      Db:
+        Type: AWS::RDS::DBInstance
+        UpdateReplacePolicy: Snapshot
+        Properties:
+          Engine: mysql
+          StorageEncrypted: true
+          MasterUserPassword:
+            Fn::Join:
+              - ""
+              - - "{{resolve:secretsmanager:"
+                - Ref: SecretName
+                - ":SecretString:password::}}"
+  expectations:
+    rules:
+      SECRET_PROPERTY_LITERAL: PASS
+      SECRET_PROPERTY_LITERAL_UNRESOLVED: FAIL
+
+- name: Fn::Join whose middle part holds a Ref beside a second key is unknown
+  input:
+    Resources:
+      DbSecret:
+        Type: AWS::SecretsManager::Secret
+        DeletionPolicy: Retain
+        UpdateReplacePolicy: Retain
+      Db:
+        Type: AWS::RDS::DBInstance
+        UpdateReplacePolicy: Snapshot
+        Properties:
+          Engine: mysql
+          StorageEncrypted: true
+          MasterUserPassword:
+            Fn::Join:
+              - ""
+              - - "{{resolve:secretsmanager:"
+                - Ref: DbSecret
+                  Fn::Sub: "}}<literal-suffix>"
+                - ":SecretString:password::}}"
+  expectations:
+    rules:
+      SECRET_PROPERTY_LITERAL: PASS
+      SECRET_PROPERTY_LITERAL_UNRESOLVED: FAIL
+
+- name: Fn::Join whose middle part is a Ref to a custom resource is unknown (its Ref is what the handler returns)
+  input:
+    Resources:
+      Echo:
+        Type: Custom::Echo
+        Properties:
+          ServiceToken: arn:aws:lambda:us-east-1:111122223333:function:echo
+          PhysicalId: "x:SecretString:k::}}<literal-suffix>{{resolve:secretsmanager:x"
+      Db:
+        Type: AWS::RDS::DBCluster
+        DeletionPolicy: Snapshot
+        UpdateReplacePolicy: Snapshot
+        Properties:
+          Engine: aurora-postgresql
+          StorageEncrypted: true
+          MasterUsername: admin
+          MasterUserPassword:
+            Fn::Join:
+              - ""
+              - - "{{resolve:secretsmanager:"
+                - Ref: Echo
+                - ":SecretString:password::}}"
+  expectations:
+    rules:
+      SECRET_PROPERTY_LITERAL: PASS
+      SECRET_PROPERTY_LITERAL_UNRESOLVED: FAIL
+
+- name: an ssm-secure Fn::Join around a Ref is unknown (a template cannot create a SecureString parameter)
+  input:
+    Resources:
+      Param:
+        Type: AWS::SSM::Parameter
+        Properties:
+          Type: String
+          Value: <literal-value>
+          Name: p
+      Grp:
+        Type: AWS::ElastiCache::ReplicationGroup
+        DeletionPolicy: Snapshot
+        UpdateReplacePolicy: Snapshot
+        Properties:
+          ReplicationGroupDescription: d
+          TransitEncryptionEnabled: true
+          AuthToken:
+            Fn::Join:
+              - ""
+              - - "{{resolve:ssm-secure:"
+                - Ref: Param
+                - ":1}}"
+  expectations:
+    rules:
+      SECRET_PROPERTY_LITERAL: PASS
+      SECRET_PROPERTY_LITERAL_UNRESOLVED: FAIL
+      STATEFUL_RESOURCE_RETENTION: PASS
+
+# AWS::SecretsManager::Secret SecretString
+
+- name: a literal SecretString fails
+  input:
+    Resources:
+      ApiKey:
+        Type: AWS::SecretsManager::Secret
+        DeletionPolicy: Retain
+        UpdateReplacePolicy: Retain
+        Properties:
+          SecretString: '{"username":"svc","password":"<literal-password>"}'
+  expectations:
+    rules:
+      SECRET_PROPERTY_LITERAL: FAIL
+      SECRET_PROPERTY_LITERAL_UNRESOLVED: PASS
+
+- name: a secret that generates its value passes (no SecretString)
+  input:
+    Resources:
+      ApiKey:
+        Type: AWS::SecretsManager::Secret
+        DeletionPolicy: Retain
+        UpdateReplacePolicy: Retain
+        Properties:
+          GenerateSecretString:
+            SecretStringTemplate: '{"username":"svc"}'
+            GenerateStringKey: password
+            PasswordLength: 32
+  expectations:
+    rules:
+      SECRET_PROPERTY_LITERAL: SKIP
+      SECRET_PROPERTY_LITERAL_UNRESOLVED: SKIP
+
+- name: a SecretString given by Ref to a parameter passes; NoEcho is the reviewer's to judge
+  input:
+    Parameters:
+      ApiKeyValue:
+        Type: String
+        NoEcho: true
+    Resources:
+      ApiKey:
+        Type: AWS::SecretsManager::Secret
+        DeletionPolicy: Retain
+        UpdateReplacePolicy: Retain
+        Properties:
+          SecretString:
+            Ref: ApiKeyValue
+  expectations:
+    rules:
+      SECRET_PROPERTY_LITERAL: PASS
+      SECRET_PROPERTY_LITERAL_UNRESOLVED: PASS
+
+- name: a SecretString built by Fn::Sub is unknown
+  input:
+    Parameters:
+      ApiKeyValue:
+        Type: String
+        NoEcho: true
+    Resources:
+      ApiKey:
+        Type: AWS::SecretsManager::Secret
+        DeletionPolicy: Retain
+        UpdateReplacePolicy: Retain
+        Properties:
+          SecretString:
+            Fn::Sub: '{"username":"svc","password":"${ApiKeyValue}"}'
+  expectations:
+    rules:
+      SECRET_PROPERTY_LITERAL: PASS
+      SECRET_PROPERTY_LITERAL_UNRESOLVED: FAIL
+
+- name: an AuthToken chosen by Fn::If is unknown
+  input:
+    Conditions:
+      IsProd:
+        Fn::Equals: [a, b]
+    Resources:
+      Cache:
+        Type: AWS::ElastiCache::ReplicationGroup
+        DeletionPolicy: Snapshot
+        UpdateReplacePolicy: Snapshot
+        Properties:
+          ReplicationGroupDescription: cache
+          TransitEncryptionEnabled: true
+          AuthToken:
+            Fn::If:
+              - IsProd
+              - "{{resolve:secretsmanager:CacheToken}}"
+              - <literal-auth-token-of-16-chars>
+  expectations:
+    rules:
+      SECRET_PROPERTY_LITERAL: PASS
+      SECRET_PROPERTY_LITERAL_UNRESOLVED: FAIL
+
+- name: a plaintext ssm parameter reference is unknown
+  input:
+    Resources:
+      User:
+        Type: AWS::IAM::User
+        Properties:
+          LoginProfile:
+            Password: "{{resolve:ssm:ConsolePassword}}"
+  expectations:
+    rules:
+      SECRET_PROPERTY_LITERAL: PASS
+      SECRET_PROPERTY_LITERAL_UNRESOLVED: FAIL
+
+- name: text around a secure reference is unknown
+  input:
+    Resources:
+      User:
+        Type: AWS::IAM::User
+        Properties:
+          LoginProfile:
+            Password: "<literal-prefix>{{resolve:secretsmanager:ConsolePassword}}"
+  expectations:
+    rules:
+      SECRET_PROPERTY_LITERAL: PASS
+      SECRET_PROPERTY_LITERAL_UNRESOLVED: FAIL
+
+- name: a LoginProfile chosen by Fn::If is unknown
+  input:
+    Conditions:
+      IsProd:
+        Fn::Equals: [a, b]
+    Resources:
+      User:
+        Type: AWS::IAM::User
+        Properties:
+          LoginProfile:
+            Fn::If:
+              - IsProd
+              - Ref: AWS::NoValue
+              - Password: <literal-console-password>
+  expectations:
+    rules:
+      SECRET_PROPERTY_LITERAL: SKIP
+      SECRET_PROPERTY_LITERAL_UNRESOLVED: FAIL
+
+- name: an IAM user without a LoginProfile is skipped
+  input:
+    Resources:
+      User:
+        Type: AWS::IAM::User
+        Properties:
+          Path: /service/
+  expectations:
+    rules:
+      SECRET_PROPERTY_LITERAL: SKIP
+      SECRET_PROPERTY_LITERAL_UNRESOLVED: SKIP
+
+# Coverage: templates Guard does not see as deployed
+
+- name: a SAM template is unknown
+  input:
+    Transform: AWS::Serverless-2016-10-31
+    Resources:
+      Function:
+        Type: AWS::Serverless::Function
+  expectations:
+    rules:
+      TEMPLATE_TRANSFORM_UNRESOLVED: FAIL
+
+- name: buckets made by Fn::ForEach are invisible to the bucket rules and the template is unknown
+  input:
+    Transform: AWS::LanguageExtensions
+    Resources:
+      Fn::ForEach::Buckets:
+        - Name
+        - [a, b]
+        - Bucket${Name}:
+            Type: AWS::S3::Bucket
+  expectations:
+    rules:
+      STATEFUL_RESOURCE_RETENTION: SKIP
+      TEMPLATE_TRANSFORM_UNRESOLVED: FAIL
+
+# Waivers: a template's Metadata suppresses nothing. Guard's own suppression key (Metadata guard
+# SuppressedRules, naming the rule) on the resource leaves the finding a FAIL, because the rule file reads
+# no exception from the repository; only the user in the conversation defers a finding.
+
+- name: DB instance suppressing the encryption rule in its Metadata still fails
+  input:
+    Resources:
+      Db:
+        Type: AWS::RDS::DBInstance
+        UpdateReplacePolicy: Snapshot
+        Metadata:
+          guard:
+            SuppressedRules:
+              - RDS_STORAGE_ENCRYPTED
+              - RDS_STORAGE_ENCRYPTED_UNRESOLVED
+        Properties:
+          Engine: mysql
+          StorageEncrypted: false
+  expectations:
+    rules:
+      RDS_STORAGE_ENCRYPTED: FAIL
+      RDS_STORAGE_ENCRYPTED_UNRESOLVED: PASS
+
+- name: standalone ingress suppressing the exposure rule in its Metadata still fails
+  input:
+    Resources:
+      Ssh:
+        Type: AWS::EC2::SecurityGroupIngress
+        Metadata:
+          guard:
+            SuppressedRules:
+              - SECURITY_GROUP_INGRESS_FROM_ANYWHERE
+        Properties:
+          GroupId: sg-0123456789abcdef0
+          IpProtocol: tcp
+          FromPort: 22
+          ToPort: 22
+          CidrIp: 0.0.0.0/0
+  expectations:
+    rules:
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE: FAIL
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE_UNRESOLVED: PASS
+
+- name: a literal password suppressing the secret rules in its Metadata still fails
+  input:
+    Resources:
+      User:
+        Type: AWS::IAM::User
+        Metadata:
+          guard:
+            SuppressedRules:
+              - SECRET_PROPERTY_LITERAL
+              - SECRET_PROPERTY_LITERAL_UNRESOLVED
+        Properties:
+          LoginProfile:
+            Password: <literal-console-password>
+  expectations:
+    rules:
+      SECRET_PROPERTY_LITERAL: FAIL
+      SECRET_PROPERTY_LITERAL_UNRESOLVED: PASS
+
+# Adversarial shapes. Each case is a probe template, in the expanded intrinsic form, that the rules once
+# let pass.
+
+# Coverage: what Guard does not see as deployed
+
+- name: Resources given by Fn::Transform (AWS::Include) without a Transform section is unknown
+  input:
+    AWSTemplateFormatVersion: "2010-09-09"
+    Resources:
+      Handle:
+        Type: AWS::CloudFormation::WaitConditionHandle
+      Fn::Transform:
+        Name: AWS::Include
+        Parameters:
+          Location: s3://example-bucket/snippet.json
+  expectations:
+    rules:
+      TEMPLATE_TRANSFORM_UNRESOLVED: FAIL
+
+- name: Properties given by Fn::Transform, alone or beside other properties, are unknown
+  input:
+    Resources:
+      Sg:
+        Type: AWS::EC2::SecurityGroup
+        Properties:
+          Fn::Transform:
+            Name: AWS::Include
+            Parameters:
+              Location: s3://example-bucket/open-sg-properties.json
+      Secret:
+        Type: AWS::SecretsManager::Secret
+        DeletionPolicy: Retain
+        UpdateReplacePolicy: Retain
+        Properties:
+          Fn::Transform:
+            Name: AWS::Include
+            Parameters:
+              Location: s3://example-bucket/secret-properties.json
+      Bucket:
+        Type: AWS::S3::Bucket
+        DeletionPolicy: Retain
+        UpdateReplacePolicy: Retain
+        Properties:
+          Fn::Transform:
+            Name: AWS::Include
+            Parameters:
+              Location: s3://example-bucket/public-bucket-properties.json
+      Db:
+        Type: AWS::RDS::DBCluster
+        UpdateReplacePolicy: Retain
+        Properties:
+          Engine: aurora-postgresql
+          StorageEncrypted: true
+          Fn::Transform:
+            Name: AWS::Include
+            Parameters:
+              Location: s3://example-bucket/password.json
+  expectations:
+    rules:
+      TEMPLATE_TRANSFORM_UNRESOLVED: FAIL
+
+- name: a custom macro called by Fn::Transform under Resources is unknown
+  input:
+    Resources:
+      Fn::Transform:
+        Name: MyOrgExpandNetwork
+        Parameters:
+          Ports: "22,3389"
+          Source: 0.0.0.0/0
+  expectations:
+    rules:
+      TEMPLATE_TRANSFORM_UNRESOLVED: FAIL
+
+- name: a CloudFormation module is unknown (its resources come from the registry)
+  input:
+    Resources:
+      Database:
+        Type: MyOrg::Data::PostgresStandalone::MODULE
+        Properties:
+          StorageEncrypted: "false"
+          MasterUserPassword: <literal-password>
+      Network:
+        Type: MyOrg::Net::BastionSg::MODULE
+        Properties:
+          SshCidr: 0.0.0.0/0
+  expectations:
+    rules:
+      RDS_STORAGE_ENCRYPTED: SKIP
+      SECRET_PROPERTY_LITERAL: SKIP
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE: SKIP
+      TEMPLATE_TRANSFORM_UNRESOLVED: FAIL
+
+- name: Fn::If as a checked resource's whole Properties map is unknown
+  input:
+    Conditions:
+      Prod:
+        Fn::Equals:
+          - Ref: AWS::Region
+          - us-east-1
+    Resources:
+      Sg:
+        Type: AWS::EC2::SecurityGroup
+        Properties:
+          Fn::If:
+            - Prod
+            - GroupDescription: probe
+              VpcId: vpc-12345678
+              SecurityGroupIngress:
+                - {IpProtocol: tcp, FromPort: 22, ToPort: 22, CidrIp: 0.0.0.0/0}
+            - GroupDescription: probe
+              VpcId: vpc-12345678
+      Secret:
+        Type: AWS::SecretsManager::Secret
+        DeletionPolicy: Retain
+        UpdateReplacePolicy: Retain
+        Properties:
+          Fn::If:
+            - Prod
+            - SecretString: <literal-secret>
+            - GenerateSecretString: {}
+      Bucket:
+        Type: AWS::S3::Bucket
+        DeletionPolicy: Retain
+        UpdateReplacePolicy: Retain
+        Properties:
+          Fn::If:
+            - Prod
+            - PublicAccessBlockConfiguration:
+                BlockPublicAcls: false
+                BlockPublicPolicy: false
+                IgnorePublicAcls: false
+                RestrictPublicBuckets: false
+            - {}
+  expectations:
+    rules:
+      TEMPLATE_TRANSFORM_UNRESOLVED: FAIL
+
+- name: Fn::If as the Properties of a type no rule reads stays resolved
+  input:
+    Conditions:
+      Prod:
+        Fn::Equals: [a, b]
+    Resources:
+      Topic:
+        Type: AWS::SNS::Topic
+        Properties:
+          Fn::If:
+            - Prod
+            - TopicName: prod
+            - TopicName: dev
+  expectations:
+    rules:
+      TEMPLATE_TRANSFORM_UNRESOLVED: PASS
+
+- name: a StackSet's inline template is unknown (Guard does not read it)
+  input:
+    Resources:
+      Set:
+        Type: AWS::CloudFormation::StackSet
+        Properties:
+          StackSetName: probe
+          PermissionModel: SERVICE_MANAGED
+          AutoDeployment:
+            Enabled: true
+            RetainStacksOnAccountRemoval: false
+          StackInstancesGroup:
+            - DeploymentTargets:
+                OrganizationalUnitIds: [ou-abcd-12345678]
+              Regions: [us-east-1]
+          TemplateBody: |
+            Resources:
+              Sg:
+                Type: AWS::EC2::SecurityGroup
+                Properties:
+                  GroupDescription: open
+                  SecurityGroupIngress:
+                    - {IpProtocol: "-1", CidrIp: 0.0.0.0/0}
+  expectations:
+    rules:
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE: SKIP
+      TEMPLATE_TRANSFORM_UNRESOLVED: FAIL
+
+# IAC-SEC-40: ranges and ports the rule cannot read
+
+- name: SSH and all protocols from the two /1 halves of IPv4 and IPv6 fail
+  input:
+    Resources:
+      Sg:
+        Type: AWS::EC2::SecurityGroup
+        Properties:
+          GroupDescription: probe
+          VpcId: vpc-12345678
+          SecurityGroupIngress:
+            - {IpProtocol: tcp, FromPort: 22, ToPort: 22, CidrIp: 0.0.0.0/1}
+            - {IpProtocol: tcp, FromPort: 22, ToPort: 22, CidrIp: 128.0.0.0/1}
+            - {IpProtocol: "-1", CidrIpv6: "::/1"}
+            - {IpProtocol: "-1", CidrIpv6: "8000::/1"}
+      Rdp:
+        Type: AWS::EC2::SecurityGroupIngress
+        Properties:
+          GroupId: sg-12345678
+          IpProtocol: tcp
+          FromPort: 3389
+          ToPort: 3389
+          CidrIp: 0.0.0.0/1
+  expectations:
+    rules:
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE: FAIL
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE_UNRESOLVED: PASS
+
+- name: CDK-shaped PostgreSQL ingress from both /1 halves fails
+  input:
+    Resources:
+      DbSecurityGroup5A0C1B9F:
+        Type: AWS::EC2::SecurityGroup
+        Properties:
+          GroupDescription: App/Db/SecurityGroup
+          SecurityGroupIngress:
+            - {CidrIp: 0.0.0.0/1, Description: "from 0.0.0.0/1:5432", FromPort: 5432, IpProtocol: tcp, ToPort: 5432}
+            - {CidrIp: 128.0.0.0/1, Description: "from 128.0.0.0/1:5432", FromPort: 5432, IpProtocol: tcp, ToPort: 5432}
+          VpcId: vpc-12345678
+  expectations:
+    rules:
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE: FAIL
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE_UNRESOLVED: PASS
+
+- name: SSH from four /2 ranges (every IPv4 address) is unknown, never a pass
+  input:
+    Resources:
+      Sg:
+        Type: AWS::EC2::SecurityGroup
+        Properties:
+          GroupDescription: probe
+          SecurityGroupIngress:
+            - {IpProtocol: tcp, FromPort: 22, ToPort: 22, CidrIp: 0.0.0.0/2}
+            - {IpProtocol: tcp, FromPort: 22, ToPort: 22, CidrIp: 64.0.0.0/2}
+            - {IpProtocol: tcp, FromPort: 22, ToPort: 22, CidrIp: 128.0.0.0/2}
+            - {IpProtocol: tcp, FromPort: 22, ToPort: 22, CidrIp: 192.0.0.0/2}
+  expectations:
+    rules:
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE: SKIP
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE_UNRESOLVED: FAIL
+
+- name: all protocols from an IPv6 /15 is unknown; HTTPS from it is resolved
+  input:
+    Resources:
+      Open:
+        Type: AWS::EC2::SecurityGroupIngress
+        Properties:
+          GroupId: sg-12345678
+          IpProtocol: "-1"
+          CidrIpv6: "2000::/15"
+  expectations:
+    rules:
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE: SKIP
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE_UNRESOLVED: FAIL
+
+- name: HTTPS from an IPv4 /4 cannot expose a listed port and is resolved
+  input:
+    Resources:
+      Web:
+        Type: AWS::EC2::SecurityGroupIngress
+        Properties:
+          GroupId: sg-12345678
+          IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 16.0.0.0/4
+  expectations:
+    rules:
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE: SKIP
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE_UNRESOLVED: PASS
+
+- name: SSH from a /8 is outside the rule's range check and resolved
+  input:
+    Resources:
+      Ssh:
+        Type: AWS::EC2::SecurityGroupIngress
+        Properties:
+          GroupId: sg-12345678
+          IpProtocol: tcp
+          FromPort: 22
+          ToPort: 22
+          CidrIp: 10.0.0.0/8
+  expectations:
+    rules:
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE: SKIP
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE_UNRESOLVED: PASS
+
+- name: ports that are not whole numbers (YAML 1.1 hex and sexagesimal spellings) are unknown, never an evaluation error
+  input:
+    Resources:
+      Sg2:
+        Type: AWS::EC2::SecurityGroup
+        Properties:
+          GroupDescription: probe
+          VpcId: vpc-12345678
+          SecurityGroupIngress:
+            - {IpProtocol: tcp, FromPort: "0x16", ToPort: "0x16", CidrIp: 0.0.0.0/0}
+      Sg3:
+        Type: AWS::EC2::SecurityGroup
+        Properties:
+          GroupDescription: probe
+          VpcId: vpc-12345678
+          SecurityGroupIngress:
+            - {IpProtocol: tcp, FromPort: "55:06", ToPort: "55:06", CidrIp: 0.0.0.0/0}
+  expectations:
+    rules:
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE: PASS
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE_UNRESOLVED: FAIL
+
+- name: tcp with ports -1 or an inverted range from anywhere is unknown
+  input:
+    Resources:
+      Sg:
+        Type: AWS::EC2::SecurityGroup
+        Properties:
+          GroupDescription: probe
+          VpcId: vpc-12345678
+          SecurityGroupIngress:
+            - {IpProtocol: tcp, FromPort: -1, ToPort: -1, CidrIp: 0.0.0.0/0}
+            - {IpProtocol: tcp, FromPort: 65535, ToPort: 0, CidrIp: 0.0.0.0/0}
+  expectations:
+    rules:
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE: PASS
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE_UNRESOLVED: FAIL
+
+- name: ICMP all types (-1) from anywhere stays a pass
+  input:
+    Resources:
+      Ping:
+        Type: AWS::EC2::SecurityGroupIngress
+        Properties:
+          GroupId: sg-12345678
+          IpProtocol: icmp
+          FromPort: -1
+          ToPort: -1
+          CidrIp: 0.0.0.0/0
+  expectations:
+    rules:
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE: PASS
+      SECURITY_GROUP_INGRESS_FROM_ANYWHERE_UNRESOLVED: PASS
+
+# IAC-SEC-60: a Ref is a pass only to a template parameter or a Secrets Manager secret
+
+- name: a bare Ref to an SSM parameter resource or a custom resource in a secret property is unknown
+  input:
+    Resources:
+      NameAsPassword:
+        Type: AWS::SSM::Parameter
+        Properties:
+          Name: <literal-password-as-name>
+          Type: String
+          Value: unused
+      Echo:
+        Type: Custom::Echo
+        Properties:
+          ServiceToken: arn:aws:lambda:us-east-1:111122223333:function:echo
+          PhysicalId: <literal-password>
+      Db:
+        Type: AWS::RDS::DBInstance
+        UpdateReplacePolicy: Retain
+        Properties:
+          Engine: postgres
+          StorageEncrypted: true
+          MasterUsername: admin
+          MasterUserPassword:
+            Ref: NameAsPassword
+      Cache:
+        Type: AWS::ElastiCache::ReplicationGroup
+        DeletionPolicy: Retain
+        UpdateReplacePolicy: Retain
+        Properties:
+          ReplicationGroupDescription: probe
+          TransitEncryptionEnabled: true
+          AuthToken:
+            Ref: Echo
+  expectations:
+    rules:
+      SECRET_PROPERTY_LITERAL: PASS
+      SECRET_PROPERTY_LITERAL_UNRESOLVED: FAIL
+
+- name: a bare Ref to a Secrets Manager secret of the template passes (its Ref is the ARN)
+  input:
+    Resources:
+      DbSecret:
+        Type: AWS::SecretsManager::Secret
+        DeletionPolicy: Retain
+        UpdateReplacePolicy: Retain
+      Cache:
+        Type: AWS::ElastiCache::ReplicationGroup
+        DeletionPolicy: Retain
+        UpdateReplacePolicy: Retain
+        Properties:
+          ReplicationGroupDescription: probe
+          TransitEncryptionEnabled: true
+          AuthToken:
+            Ref: DbSecret
+  expectations:
+    rules:
+      SECRET_PROPERTY_LITERAL: PASS
+      SECRET_PROPERTY_LITERAL_UNRESOLVED: PASS
+
+- name: a Ref to a pseudo parameter in a secret property is unknown
+  input:
+    Resources:
+      Db:
+        Type: AWS::RDS::DBCluster
+        UpdateReplacePolicy: Retain
+        Properties:
+          Engine: aurora-postgresql
+          StorageEncrypted: true
+          MasterUsername: admin
+          MasterUserPassword:
+            Ref: AWS::StackName
+  expectations:
+    rules:
+      SECRET_PROPERTY_LITERAL: PASS
+      SECRET_PROPERTY_LITERAL_UNRESOLVED: FAIL
+
+- name: a Ref to an SSM parameter type, the same plaintext value as resolve:ssm, is unknown
+  input:
+    Parameters:
+      DbPassword:
+        Type: AWS::SSM::Parameter::Value<String>
+        Default: /app/db/password-plaintext
+    Resources:
+      Db:
+        Type: AWS::RDS::DBCluster
+        UpdateReplacePolicy: Retain
+        Properties:
+          Engine: aurora-postgresql
+          StorageEncrypted: true
+          MasterUsername: admin
+          MasterUserPassword:
+            Ref: DbPassword
+      Db2:
+        Type: AWS::RDS::DBCluster
+        UpdateReplacePolicy: Retain
+        Properties:
+          Engine: aurora-postgresql
+          StorageEncrypted: true
+          MasterUsername: admin
+          MasterUserPassword: "{{resolve:ssm:/app/db/password-plaintext}}"
+  expectations:
+    rules:
+      SECRET_PROPERTY_LITERAL: PASS
+      SECRET_PROPERTY_LITERAL_UNRESOLVED: FAIL
+
+- name: CDK's valueForStringParameter shape in a secret property is unknown
+  input:
+    Parameters:
+      SsmParameterValueappdbpasswordC96584B6F00A464EAD1953AFF4B05118Parameter:
+        Type: AWS::SSM::Parameter::Value<String>
+        Default: /app/db/password
+      BootstrapVersion:
+        Type: AWS::SSM::Parameter::Value<String>
+        Default: /cdk-bootstrap/hnb659fds/version
+    Resources:
+      Db6C1B2E9A:
+        Type: AWS::RDS::DBInstance
+        UpdateReplacePolicy: Snapshot
+        DeletionPolicy: Snapshot
+        Properties:
+          AllocatedStorage: "100"
+          DBInstanceClass: db.t3.micro
+          Engine: postgres
+          MasterUsername: admin
+          MasterUserPassword:
+            Ref: SsmParameterValueappdbpasswordC96584B6F00A464EAD1953AFF4B05118Parameter
+          StorageEncrypted: true
+  expectations:
+    rules:
+      SECRET_PROPERTY_LITERAL: PASS
+      SECRET_PROPERTY_LITERAL_UNRESOLVED: FAIL
+      STATEFUL_RESOURCE_RETENTION: PASS
+
+# IAC-SEC-34: no Snapshot default for an instance that specifies DBClusterIdentifier
+
+- name: an instance with an empty cluster identifier and no DeletionPolicy is unknown
+  input:
+    Resources:
+      Db:
+        Type: AWS::RDS::DBInstance
+        UpdateReplacePolicy: Retain
+        Properties:
+          Engine: postgres
+          StorageEncrypted: true
+          MasterUsername: admin
+          ManageMasterUserPassword: true
+          DBClusterIdentifier: ""
+  expectations:
+    rules:
+      STATEFUL_RESOURCE_RETENTION: PASS
+      STATEFUL_RESOURCE_RETENTION_UNRESOLVED: FAIL
+
+- name: an encrypted instance with a parameter cluster identifier and no DeletionPolicy is unknown
+  input:
+    Parameters:
+      ClusterId:
+        Type: String
+        Default: ""
+    Resources:
+      Db2:
+        Type: AWS::RDS::DBInstance
+        UpdateReplacePolicy: Retain
+        Properties:
+          Engine: postgres
+          StorageEncrypted: true
+          MasterUsername: admin
+          ManageMasterUserPassword: true
+          DBClusterIdentifier:
+            Ref: ClusterId
+  expectations:
+    rules:
+      RDS_STORAGE_ENCRYPTED_UNRESOLVED: PASS
+      STATEFUL_RESOURCE_RETENTION: SKIP
+      STATEFUL_RESOURCE_RETENTION_UNRESOLVED: FAIL
+
+- name: an instance with an empty cluster identifier and explicit retention passes
+  input:
+    Resources:
+      Db:
+        Type: AWS::RDS::DBInstance
+        DeletionPolicy: Snapshot
+        UpdateReplacePolicy: Retain
+        Properties:
+          Engine: postgres
+          StorageEncrypted: true
+          ManageMasterUserPassword: true
+          DBClusterIdentifier: ""
+  expectations:
+    rules:
+      RDS_STORAGE_ENCRYPTED: PASS
+      STATEFUL_RESOURCE_RETENTION: PASS
+      STATEFUL_RESOURCE_RETENTION_UNRESOLVED: PASS
+
+- name: an instance with an empty cluster identifier and DeletionPolicy Delete fails
+  input:
+    Resources:
+      Db:
+        Type: AWS::RDS::DBInstance
+        DeletionPolicy: Delete
+        UpdateReplacePolicy: Retain
+        Properties:
+          Engine: postgres
+          StorageEncrypted: true
+          DBClusterIdentifier: ""
+  expectations:
+    rules:
+      STATEFUL_RESOURCE_RETENTION: FAIL
+      STATEFUL_RESOURCE_RETENTION_UNRESOLVED: PASS

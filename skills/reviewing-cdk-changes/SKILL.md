@@ -8,7 +8,7 @@ description: >-
   Python or Java app in parallel: two read-only Claude subagents walk eight CDK check groups (logical
   IDs and data safety, IAM and secrets among them) against the code and synthesised templates, while,
   when enabled, a runner subagent runs the external reviewer (GPT-6 Astra; off by default). Runs only
-  read-only checks (cdk synth, tests, cdk-nag, cfn-lint, cfn-guard) and returns one verified
+  read-only checks (cdk synth, tests, cdk-nag, cfn-lint, cfn-guard, Checkov) and returns one verified
   Blocker/Major/Minor/Nit report with a fix per finding. Never deploys; a change-set diff runs
   only on explicit approval. Not for implementing from a spec (implementing-cdk-from-spec), plain
   CloudFormation or Terraform.
@@ -19,7 +19,7 @@ when_to_use: >-
   that request is never a reason to review without the skill. Also for "review the uncommitted changes
   before I commit" in a CDK app.
 argument-hint: "<repo> [working tree | git range | PR branch | file list | diff file] [--plan ai-planning/<slug>.plan]"
-compatibility: Claude Code with the implement-from-spec plugin and subagents, on first-party inference or Amazon Bedrock. python3 3.9 or later and git on PATH; Node.js with the AWS CDK CLI; the app's toolchain (Python 3.9+ with its virtual environment, or a JDK and Maven 3.5+). Optional cfn-lint, cfn-guard and cfn-validate. The external stage uses the plugin's external_review setting and can be turned off.
+compatibility: Claude Code with the implement-from-spec plugin and subagents (first-party or Amazon Bedrock). python3 3.9+ and git (3.11+ to audit a Python app's TOML locks); Node.js with the AWS CDK CLI; the app's toolchain (Python 3.9+ and its virtual environment, or a JDK and Maven 3.5+). The dependency audit downloads public OSV data at most once a day. Optional cfn-lint and cfn-validate; without cfn-guard or Checkov (>=3.3.19,<3.5) security verification is incomplete. The external stage can be off.
 ---
 
 # Reviewing AWS CDK changes
@@ -30,7 +30,8 @@ Two model families review every change at the same time, because a model reviewi
 written shares that code's blind spots. One preparation call pins the change in a review snapshot,
 classifies its risk and writes every reviewer's brief; the main conversation dispatches at once the
 reviewers that read only the code, synthesises the app while they work, dispatches the template's
-reviewer the moment synthesis ends, runs the rest of the quality gate, then verifies every finding
+reviewer the moment synthesis ends, runs the rest of the quality gate, the Checkov scan of the
+synthesised templates and the dependency audit, then verifies every finding
 against the code and the synthesised templates and reports a fail-closed review state. A finding enters
 the report only when the code or the template proves it: two reviewers agreeing is a signal, not proof.
 
@@ -47,8 +48,11 @@ the report only when the code or the template proves it: two reviewers agreeing 
   Blocker classes, output format), `cdk-practices.md` (the rules and verified quotations behind them) and
   `review-focus.md` (the external stage's focus). This skill's `references/review-dimensions.md` adds
   the CDK checks inside those groups, and `references/standalone-review.md` holds the change modes, the
-  synthesis, the gate's commands, the severity classes and the rollback evidence. The app code's language
-  review is the Python and Java review skills' lenses and dimensions, read in place too
+  synthesis, the gate's commands, the severity classes and the rollback evidence. The rules of groups 4
+  (IAM) and 5 (Secrets and data exposure) are the shared AWS IaC security catalogue,
+  `${CLAUDE_PLUGIN_ROOT}/skills/iac-security-reviewer/references/security-dimensions.md`, read in place:
+  review-dimensions.md keeps the CDK security ids it absorbed as pointers to its rules. The app code's
+  language review is the Python and Java review skills' lenses and dimensions, read in place too
 - Read-only. Never run `cdk deploy`, `destroy`, `bootstrap`, `import`, `watch`, `orphan`,
   `publish-assets`, `cdk refactor` without `--dry-run`, or a mutating `aws` call, and never write inside
   the repository. `cdk diff` without `--method template` creates a CloudFormation change set with the
@@ -95,12 +99,12 @@ Copy this checklist into the reply and tick it off:
 
 ```
 CDK review:
-- [ ] 1 Change pinned; review prepared in one call (snapshot, risk, briefs, external stage); scope line printed
+- [ ] 1 Change pinned; review prepared in one call (snapshot, risk, briefs, dependency-audit, Checkov and Guard baseline registration, external stage); scope line printed
 - [ ] 2 Wave 1 dispatched at once (code reviewer, Terraform hand-off, runner on `External review: runner`); app synthesised read-only and recorded; wave 2 (IaC security reviewer) dispatched as soon as synthesis ends
-- [ ] 3 Rest of the quality gate run while the stages work (tests, logical-ID comparison, cfn-lint, cfn-guard); results recorded with record-gate
-- [ ] 4 Findings merged, each verified against the code with its evidence; attribution, gate coverage and severity set; findings numbered
+- [ ] 3 Rest of the quality gate run while the stages work (tests, logical-ID comparison, cfn-lint, cfn-guard); results recorded with record-gate; then the Guard security baseline and the Checkov scan of the assembly, and the dependency audit, their status lines kept
+- [ ] 4 Findings merged, each verified against the code with its evidence; every audit, Guard baseline and Checkov entry a finding or dispositioned; attribution, gate coverage and severity set; findings numbered
 - [ ] 5 Findings saved with save-findings; the state block printed by `state` (it verifies the snapshot); report written and checked against its rules
-- [ ] 6 Fix rounds, only when fixes are applied (at most two); each round: review-prepare and `delta`, reviewers dispatched with the F-numbers, `state --fix-round <k> --previous <old DIR>`, a `### Fix round <k> of 2` section giving every earlier F-number closed, open or regressed
+- [ ] 6 Fix rounds, only when fixes are applied (at most two); each round: review-prepare and `delta`, reviewers dispatched with the F-numbers, gate, Guard baseline, Checkov scan and audit run again with their first runs' options, `state --fix-round <k> --previous <old DIR>`, a `### Fix round <k> of 2` section giving every earlier F-number closed, open or regressed
 ```
 
 ### 1. Pin the change, prepare the review
@@ -132,7 +136,15 @@ hook lets a reviewer read, classifies its risk, writes one brief per reviewer of
 `references/dispatch.json` to `<DIR>/briefs/` and settles the external stage (step 2). It prints `Review
 snapshot: <id12> (<n> files, policy at <rev12>)`, `Snapshot directory: <DIR>`, the `Risk:` and `Approval
 required:` lines, one `Dispatch:` line per reviewer, the `External review:` line and, with `External
-review: runner`, a `Runner:` line with `model=`, `policy=<optional|required|unknown>` and `brief=`.
+review: runner`, a `Runner:` line with `model=`, `policy=<optional|required|unknown>` and `brief=`, and
+last the required gates' registration lines, the dependency audit's, the Checkov scan's, then the Guard
+baseline's. The first registers the gate `dependency-audit` (`Dependency audit: pending`, or the off,
+not-obeyed or registration-failed forms `references/dependency-audit.md` section 1 points to), the second
+the gate `checkov` (`Checkov scan: pending`), the third the gate `guard-security-baseline` (`Guard
+security baseline: pending`); `Required gate: <name> not run (<reason>)` when a registration failed. Only
+each gate's own result in step 3 completes the review, so a forgotten or crashed audit, scan or baseline
+leaves verification incomplete. Whichever lines they are, step 3 runs the baseline, the scan and the
+audit.
 Exit 64: fix the arguments once. Exit 3 (`changed:` lines): the tree changed while it ran; run it once
 more. Exit 1 after the full output: the external stage failed, and its `External review:` line says
 why; dispatch the reviewers and record that line (step 4). Any other failure: stop and report the
@@ -190,7 +202,12 @@ the line's `model` and exactly this prompt (contract section 9):
 **Claude stage**: the manifest splits the check groups of `review.md` as the implementing skill does,
 both on opus: `implement-from-spec:iac-security-reviewer` takes groups 4 (IAM) and 5 (Secrets and data
 exposure), `implement-from-spec:code-reviewer` groups 1 to 3 and 6 to 8 and the app code's language
-review. Their briefs come from `references/reviewer-briefs.md`; never rewrite a written brief or the
+review. The security reviewer applies every rule group of the IaC security catalogue whose trigger the
+change meets, on the construct code and the synthesised templates, the two IAM rule groups under group 4
+and the others under group 5, and returns a `Groups:` line with every rule group of the catalogue's
+Contents and its outcome. The code reviewer also applies the catalogue's retention and deletion rules
+(IAC-SEC-34 to IAC-SEC-38) inside group 2, so a data-loss finding can come from both: merge them (step 4).
+Their briefs come from `references/reviewer-briefs.md`; never rewrite a written brief or the
 prompt (fix rounds, step 6, and a user's "skip <group>" excepted). When `implementing-cdk-from-spec`
 calls this skill, the briefs send the reviewers to its plan's ledger, so its Rulings settle construct-ID
 changes and replacements (Lambda handler code the change bundles: reference section 1).
@@ -200,7 +217,11 @@ changes and replacements (Lambda handler code the change bundles: reference sect
 above; Terraform files in this change add `implement-from-spec:reviewing-terraform-security`, briefed
 with the paths its reason names and groups 3 and 4 of
 `${CLAUDE_PLUGIN_ROOT}/skills/implementing-terraform-from-spec/references/review.md`. Every line is
-mandatory: a hand-off reviewer that cannot run makes verification incomplete.
+mandatory: a hand-off reviewer that cannot run makes verification incomplete. Terraform files it hands
+off are not run through the Terraform declaration audit (IAC-DEP-01 to IAC-DEP-10): this review's
+dependency audit is the app's (step 3), never Terraform's. The hand-off reviewer still applies
+IAC-SEC-80 and IAC-SEC-81 to them, and a Terraform review of those files (`reviewing-terraform-changes`)
+runs the audit.
 
 **External stage**: run on every review, by the preparation when the setting is off and by the runner
 subagent otherwise (contract section 9); the script reads the plugin's settings and decides whether
@@ -230,7 +251,8 @@ itself, listed on stderr as "not sent"; `--dry-run` prints the exact payload.
 
 After wave 2, `references/standalone-review.md` section 3 gives the commands: the app's tests, cfn-lint, cfn-guard and
 cfn-validate on `<DIR>/synth/change.out`, the logical-ID comparison with the base, and the change-set
-diff only with the user's approval. Write each output to `<work>/<name>.txt` and attach it as
+diff only with the user's approval; the Guard security baseline, the Checkov scan and the dependency
+audit follow below, each recorded by its own script. Write each output to `<work>/<name>.txt` and attach it as
 `<DIR>/gates/<name>.txt` (section 3 of the reference), and record the blocking checks (`cdk-synth`,
 `tests`) against the snapshot:
 
@@ -254,6 +276,153 @@ recommendation is Blocked whatever the reviewers say. Section 3 says what a bloc
 run means (never clean; verification incomplete) and that tool findings join the triage tagged *(tool)*.
 The gate runs in every review, also when the implementing skill called it: a result binds to the snapshot
 it ran on.
+
+**Guard security baseline.** After the logical-ID comparison has attached the base's assembly, one
+command in the foreground with the Bash `timeout` at 600000 (each cfn-guard run is limited to 120 seconds
+and the whole baseline to 480, below the Bash limit), on the assembly the synth gate attached, never on a
+synth of its own:
+
+    python3 -I "${CLAUDE_PLUGIN_ROOT}/core/scripts/iac-scan.py" guard --snapshot <DIR> --stack cdk \
+        --assembly change.out [--base-assembly base.out]
+
+`--base-assembly base.out` whenever `<DIR>/synth/base.out` was attached; without it every entry is
+"attribution unknown", which counts as introduced. Run it also when synthesis failed or wrote no
+assembly, or cfn-guard is missing: the script then records its own not-run reason. When the change also
+adds or modifies standalone CloudFormation templates (template files of the repository, outside the
+assembly), the one run names that stack first, `--stack cloudformation,cdk` with the same options, so the
+gate `guard-security-baseline` covers the templates the change adds or modifies and the assembly's: one
+call, since each call records the gate anew (a later run that leaves out a stack an earlier run on the
+snapshot covered exits 64, so a fix round names every stack the first run did). It runs the plugin's
+`security-baseline.guard` on a private copy of every template of the assembly, nested assemblies and
+nested stack templates included, reads only cfn-guard's structured JSON, compares each entry with the
+same template in the base's assembly, attaches its reports (`<DIR>/gates/guard-security-baseline-<n>.txt`,
+`<DIR>/input/guard-security-baseline-<n>.json`) and records `guard-security-baseline` (and
+`guard-security-baseline-coverage`) itself: record nothing for them, never run `cfn-guard validate` on
+the baseline and never read its JSON yourself
+(`${CLAUDE_PLUGIN_ROOT}/skills/implementing-cloudformation-from-spec/references/security-baseline.md`).
+Reviewers never see the report; its entries are yours (step 4). Its first line is the status line, an
+entry of the report's `Read-only checks:` line character for character (step 5):
+- **pass** (exit 0): counts and complete coverage, never a claim of absence
+- **fail** (exit 2): a finding the change introduced (or whose attribution is unknown) that the user has
+  not accepted: a red gate, so the review is **Blocked** until the construct code is fixed or the user
+  accepts that entry; a fail ending `coverage incomplete (...)` also leaves verification incomplete
+- **incomplete or not run** (exit 69): an unknown (a value Guard cannot judge, a `Transform`), a template
+  not evaluated, cfn-guard missing or out of range, or no assembly: verification is incomplete (`state`
+  adds the recorded reason), never Blocked by itself. cfn-guard is optional for a CDK app; give the user
+  the reason and its remedy as printed (`/implement-from-spec:setup`, or a synth that writes the assembly)
+- **exit 3**: the snapshot no longer verifies and nothing was recorded (step 5). **Exit 64**: the command
+  was not the one above; read stderr, fix it once, and name a command copied as written that still exits
+  64 in the report (a defect of this skill). **Exit 1**,
+  or no status line: the pending record stands, and `review-snapshot.py gates <DIR>` gives its reason
+
+`--accept <value>` (repeatable) only on the user's word in this conversation for that rule, template and
+logical ID, with a value the report prints after the finding's `to accept:`: the occurrence id
+`IAC-SEC-nn@<hash>` or `IAC-SEC-nn:<template>:<LogicalId>`. Never the short `IAC-SEC-nn:<LogicalId>` for an
+app whose stages or nested stacks repeat the logical ID: it applies only while one template has that entry
+for that logical ID. Then run the baseline once more on
+the same snapshot with every option of the first run plus the new `--accept` (the latest attempt is the
+gate's result). Never accept one yourself, also not when the triage rejects it, and never change a
+template or add a suppression only to make the baseline pass: a repository file, a tag, a comment or a
+`Metadata` suppression never waives a baseline rule. `--timeout` or `--total-timeout <seconds>` only with
+the value the user gives (a fix round carries every one the first run carried).
+
+**Checkov scan.** After the logical-ID comparison has attached the base's assembly, one command in the
+foreground with the Bash `timeout` at 600000 (each Checkov run is limited to 240 seconds and the whole
+scan to 480, below the Bash limit), on the assembly the synth gate attached, never on a synth of its own:
+
+    python3 -I "${CLAUDE_PLUGIN_ROOT}/core/scripts/iac-scan.py" scan --snapshot <DIR> --stack cdk \
+        --assembly change.out [--base-assembly base.out]
+
+`--base-assembly base.out` whenever `<DIR>/synth/base.out` was attached; without it every entry is
+"attribution unknown", which counts as introduced. Run it also when synthesis failed or wrote no
+assembly: the script then records its own not-run reason. When the change also adds or modifies
+standalone CloudFormation templates, as for the baseline, or the security hand-off covers Terraform files
+(step 2), the one scan names those stacks too, in this order: `--stack cloudformation,cdk`, `--stack
+terraform,cdk` or `--stack terraform,cloudformation,cdk`, with the same options, so the gate `checkov`
+covers the whole change: one call, since each call records the gate anew (a later scan that leaves out a
+stack an earlier scan on the snapshot covered exits 64). The templates are the ones the
+change adds or modifies, as the CloudFormation review's scan takes them. The Terraform
+roots are the script's defaults (the root modules that reach the changed Terraform files), and its
+Terraform entries are triaged as
+`${CLAUDE_PLUGIN_ROOT}/skills/reviewing-terraform-changes/references/checkov-gate.md` section 3 says. It
+scans a private copy of the templates with
+Checkov offline, nested assemblies included, compares them with the base's, attaches its reports
+(`<DIR>/gates/checkov-<n>.txt`, `<DIR>/input/checkov-<n>.json`) and records `checkov` (and
+`checkov-coverage`) itself: record nothing for them. Reviewers never see the report; its entries are
+yours (step 4). It prints the report; its first line is the status line, an entry of the report's
+`Read-only checks:` line character for character (step 5):
+- **pass** (exit 0): counts and complete coverage, never a claim of absence; never write "no findings"
+  or "clean" from it
+- **fail** (exit 2): a gate-disposition check the change introduced (or whose attribution is unknown)
+  fails, suppressed or not: a red gate, so the review is **Blocked** until the construct code is fixed or
+  the user accepts that occurrence; a fail ending `coverage partial (...)` also leaves verification
+  incomplete
+- **incomplete or not run** (exit 69): verification is incomplete (`state` adds the recorded reason),
+  never Blocked by itself. Give the user the reason as printed: its remedy (installing Checkov
+  `>=3.3.19,<3.5`, for example with `/implement-from-spec:setup`, or a synth that writes the assembly) is
+  the user's
+- **exit 3**: the snapshot no longer verifies and nothing was recorded (step 5). **Exit 64**: the command
+  was not the one above; read stderr, fix it once, and name a command copied as written that still exits
+  64 in the report (a defect of this skill). **Exit 1**,
+  or no status line: the pending record stands, and `review-snapshot.py gates <DIR>` gives its reason
+
+`--accept <id>` (repeatable) only on the user's word in this conversation, in the narrowest form their
+words cover: the occurrence id the report gives for an occurrence the user accepted (the only form for a
+`CKV_SECRET_` check); `<root id>:<check id>` for every occurrence of the check in the root whose id the
+report's `Root` line prints (such as `cdk:synth/change.out:CKV_AWS_20`); `'*:<check id>'` only when the user accepts the check in every root; the check id
+alone applies only while its new occurrences lie in one root
+(`${CLAUDE_PLUGIN_ROOT}/skills/reviewing-terraform-changes/references/checkov-gate.md` section 4). Then run the scan once more on the same snapshot with every option of the
+first run plus the new `--accept` (the latest attempt is the gate's result). Never accept one yourself,
+also not when the triage rejects it. `--timeout` or `--total-timeout <seconds>` only with the value the
+user gives. Never run `checkov` yourself, never replace a not-run scan with
+another scanner, an installer or a web lookup, and never add a suppression to make it pass.
+
+**Dependency audit.** After the tests (a Java app's build tool then lists the dependencies offline from
+what the tests fetched), one command in the foreground with the Bash `timeout` at 600000 (the whole
+audit, an advisory download included, is limited to 480 seconds, below the Bash limit):
+
+    python3 -I "${CLAUDE_PLUGIN_ROOT}/core/scripts/dependency-audit.py" audit --snapshot <DIR> --ecosystem <pypi|maven>
+
+`--ecosystem` by the app's language as `cdk.json`'s `app` command or the approved plan shows it: `pypi`
+for a Python app; `maven` for a Java app (a Maven or a Gradle build), left out only when the repository
+also holds Python dependency files (Lambda assets), since with a Java build present the default audits
+both and never Terraform; `pypi` for an app in any other language (TypeScript, for example), whose Python
+Lambda assets, if any, are then audited; with none, the result reads `not run (no Python dependency
+file: ...)`, so the report says the app's own (Node) dependencies were not audited, matching the
+CHANGELOG's known limitation (`references/dependency-audit.md` section 2). The gate is registered for
+`--ecosystem maven,pypi --for-stack cdk`: a PyPI side whose project declares no Python dependency does not
+meet that list either, because a CDK app always depends on `aws-cdk-lib` somewhere the audit reads, so a
+TypeScript app, or a Python app whose audit finds nothing to match, records `not run (registered
+ecosystem not audited: the gate was registered for a CDK app's Maven or PyPI dependencies, and the
+project declares no Python dependency in a file the audit reads, so the app's dependencies are not
+audited: ...)`, never the PyPI pass that "no third-party Python dependency declared" would otherwise give.
+Without `--ecosystem`, a repository with Terraform files and
+no Python or Java dependency file is audited as Terraform, and that pass would say nothing about the app.
+It is the Python and Java reviews' audit, unchanged: the app's requirements, lock and declaration files
+are read as data, a `pom.xml` or Gradle build is resolved by its build tool offline with the user's
+permissions (the Java audit's treatment, threat model TM-74, unchanged), the versions are matched
+against a local copy of the public OSV advisory data and compared with the base's, and the script
+attaches its reports and records `dependency-audit` (and `dependency-audit-coverage`) itself: record
+nothing for them. Reviewers never see the report; its entries are yours (step 4). Its first line is the
+status line, the last entry of the report's `Read-only checks:` line character for character (step 5):
+- **pass** (exit 0): a threshold with its counts, never a claim of absence; never write "no
+  vulnerabilities" from it
+- **fail** (exit 2): a red gate, so the review is **Blocked** until the dependency is fixed or the user
+  accepts the advisory; a fail ending `coverage partial (...)` also leaves verification incomplete
+- **not run** (exit 69): verification is incomplete (`state` adds the recorded reason); give the user
+  the category and its remedy as printed, and act yourself only where `references/dependency-audit.md`
+  section 1 says (a CDK app outside the repository root: section 2 of that file)
+- **off** (exit 0): the user's saved option switched the audit off; nothing is recorded or missing
+
+Exit 3: the snapshot no longer verifies and nothing was recorded (step 5). Exit 64: the command was not
+the one above; read stderr, fix it once, and name a command copied as written that still exits 64 in the
+report (a defect of this skill). Exit 1, or no status line: the pending record stands, and `review-snapshot.py gates
+<DIR>` gives its reason. Options only on the user's word in this conversation: `--accept <advisory id>`
+(repeatable; only the user may accept a known vulnerability), another `--ecosystem maven|pypi` than
+the app's language gives, and `--dependency-audit on` for the audit in this review although their saved option is off;
+never `--dependency-audit off` (Scope). Never replace a not-run audit with another tool, an installer or
+a web lookup: that result is not this gate's. `references/dependency-audit.md` says where the rest of the
+procedure lives and what the audit covers in a CDK app.
 
 **Waiting for the stages** (contract section 9; fix rounds too). Each Agent call returns at once
 ("Async agent launched"); the subagent's reply arrives later as its completion notification, exactly one per Agent
@@ -291,10 +460,14 @@ promises it, with nothing of yours still running: the report is the review's las
 2. **Isolation.** Compare `git status --porcelain` and `git diff` with step 1: a change a reviewer made
    is undone and named in the report. A reviewer's "Could not complete" entry (an isolation denial
    included) is a gap for item 8 and makes verification incomplete, naming who covered it
-3. **Merge** across the reviewers, the tools and the external stage: one finding per defect, its source
-   every reviewer that reported it (*(both)* when both stages did). An out-of-lens head line merges into
-   the owning reviewer's finding; with no owner's line, and for a Minor or Nit line (no Evidence), trace
-   it yourself and write its Why, Evidence and Fix before deciding it (contract section 9, Merge)
+3. **Merge** across the reviewers, the tools, the Checkov scan, the dependency audit and the external
+   stage: one finding
+   per defect, its source every reviewer that reported it (*(both)* when both stages did). Every entry
+   of the audit report's four blocks is a finding in the form `references/dependency-audit.md` section 3
+   gives, a not-run result's entries included; read that file whenever the report lists one. An
+   out-of-lens head line merges into the owning reviewer's finding; with no owner's line, and for a Minor
+   or Nit line (no Evidence), trace it yourself and write its Why, Evidence and Fix before deciding it
+   (contract section 9, Merge)
 4. **Verify every finding** by opening the code it cites and, for a template claim, the resource in
    `<DIR>/synth/change.out`. Its evidence (trigger, path, wrong result) is where verification starts,
    never proof: look for the counter-evidence (an explicit `removal_policy`, an aspect that sets it, a
@@ -312,14 +485,47 @@ promises it, with nothing of yours still running: the report is the review's las
    file and rule: `review-snapshot.py gates <DIR>` lists them, for example a green `cdk-synth` with its
    cdk-nag rule for the construct the finding names) is *covered by gate*, with the command. Anything the
    gate cannot see (an acknowledged nag rule, a property synth accepts and the service rejects, a test that
-   asserts too little) stays a finding
+   asserts too little) stays a finding. A dependency audit entry or a security baseline entry is never
+   *covered by gate*: the gate is where it comes from. Each baseline finding entry is a finding under its
+   IAC-SEC rule with the source `guard baseline`, each unknown is judged by reading the resource, and
+   only the user accepts one
+   (`${CLAUDE_PLUGIN_ROOT}/skills/implementing-cloudformation-from-spec/references/security-baseline.md`
+   sections 7 and 8). A Checkov entry is never *covered by gate* either. Triage every entry of the scan
+   report's blocks `New in this change`, `Attribution unknown` and `Unchanged failing check on a changed
+   resource: reassess` under the rule the scan map gives it, as the catalogue's paragraph "Scanners,
+   baselines and audits" (How to apply) says, with the check's `predicate` in
+   `${CLAUDE_PLUGIN_ROOT}/core/scripts/iac_scan_map.json` where it has one; source `checkov`, beside the
+   stack's own check id when `references/review-dimensions.md` has one, and a reviewer's finding for the
+   same rule and resource merges into it (source: both):
+   - `gate`: a finding under its IAC-SEC rule at that rule's *Severity*, never the scanner's, confirmed
+     against the construct code and the template resource
+   - `conditional`: judged against the rule's *Applies when* (a customer managed key, for example, only
+     where the items or the project's rules require one): a finding when it applies, otherwise rejected
+     with that evidence
+   - `informational`: never a finding; listed on findings.md's `Checkov informational:` line (item 11)
+   - `severity unclassified, triage required`: dispositioned one by one, a real hazard as a finding under
+     the nearest IAC-SEC rule, anything else rejected with its evidence
+   - a suppressed occurrence is judged as if the suppression were absent, and every suppression the
+     report lists as added or changed (cdk-nag acknowledgements and template `Metadata` skips included)
+     is judged under IAC-SEC-92
+   - `attribution unknown` is the change's unless `<DIR>/synth/base.out` or the base's code shows the same
+     configuration and exposure (item 5)
+
+   An `Unchanged` entry is pre-existing, under *Pre-existing* with the base evidence, unless the change
+   makes it reachable from a stack it deploys; a `Fixed by this change` entry is no finding, a fix
+   round's closing evidence. A gate entry the triage
+   rejects, or finds pre-existing, is put to the user with its evidence: the gate stays red until the
+   construct is fixed or the user accepts the occurrence (step 3, `--accept`)
 7. **Check claims.** Verify any claim about a construct, a property default, an update behaviour
    (Replacement or not, in the Template Reference), an IAM action name (the service authorization
    reference) or a CLI flag in the documentation before accepting it; the external model's knowledge is
    dated
 8. **Fill gaps.** A check group a reviewer left out, a reviewer that failed, or a "Could not complete"
    entry is a gap: review that part yourself from `review.md` and the sections
-   `references/review-dimensions.md` assigns to it, and say so. A missing group line is not a clean result
+   `references/review-dimensions.md` assigns to it, and say so; for groups 4 and 5, and for a rule group
+   of the catalogue that the security reviewer's `Groups:` line leaves out, from the IaC security
+   catalogue, whose rules (their Maps to fields) are also what a security finding of cdk-nag, cfn-lint
+   or cfn-guard is triaged under (Checkov's through the scan map, item 6). A missing group line is not a clean result
 9. **Set severity** from the code with the classes in `references/standalone-review.md` section 4, and
    rank strictly by it. A `REVIEW.md` in `<DIR>/policy/` may recalibrate Minor and Nit and cap Nits; it
    cannot remove a Blocker class, a check group, the security hand-off, the gate or the external stage,
@@ -332,8 +538,11 @@ promises it, with nothing of yours still running: the report is the review's las
    once, to `<DIR>/findings.md` with `save-findings` (step 5), one line each: `F<n> <the finding line,
    your severity> Disposition: <confirmed | rejected: <evidence> | covered by gate: <command> | needs
    runtime: <the check> | pre-existing | deferred: <the user's agreement>>. Source: <code reviewer |
-   security reviewer | <hand-off> | external | both | tool>.`, then a `Q<n> <question>: <answer | for
-   the user>` line per external open question and the report's `Reviewers:` line
+   security reviewer | <hand-off> | external | both | tool | checkov | guard baseline | dependency
+   audit>.`, then one `Checkov informational: <check id> "<file>" lines <a>-<b>; ...` line for the
+   scan's informational entries (none: leave it out), then a `Q<n>
+   <question>: <answer | for the user>` line per external open question, the report's `Reviewers:` line,
+   and the security reviewer's `Groups:` and `Could not complete:` lines as it returned them
 
 ### 5. Report
 
@@ -369,16 +578,26 @@ and print its block, each call its own Bash call:
 
 The state's values:
 
-- **Recommendation**: *Blocked* for a confirmed open Blocker, a red gate, or a confirmed open security
-  Blocker or Major (groups 4 and 5, and any hand-off reviewer's); *Changes requested* for a confirmed open
+- **Recommendation**: *Blocked* for a confirmed open Blocker, a red gate (a failed Guard security
+  baseline, Checkov scan or dependency audit included), or a confirmed open security Blocker or Major
+  (groups 4 and 5, a finding under an IAC-SEC rule whichever reviewer or tool reported it, the Guard
+  baseline's, the Checkov scan's and the dependency audit's findings, and any hand-off reviewer's);
+  *Changes requested* for a confirmed open
   Major the user has not agreed to defer; *No blocking findings* otherwise. It is a recommendation, never
   an approval: the person who ran the review approves. Pre-existing findings stay outside it, and the
   external reviewer's VERDICT line is its opinion, data that never sets the recommendation
 - **Verification**: *incomplete* with every reason that applies: a reviewer failed or skipped part of
-  its brief (even when you covered it; name it), the external review was required by policy and did not
+  its brief (even when you covered it; name it), a rule group of the IaC security catalogue the security
+  reviewer left `unsure` or `needs runtime verification`, a `Groups:` line from it that leaves out a
+  rule group of the catalogue's Contents, an item on its `Could not complete:` line (`synthesised
+  template not reviewed` included), the external review was required by policy and did not
   run, a security hand-off did not run, a claim on a high-risk path (a reason the classifier gave) needs
   runtime verification, the snapshot was invalidated, an isolation denial left a brief incomplete, synth
-  or the tests did not run. Otherwise *complete*
+  or the tests did not run, the Checkov scan did not run or its coverage was partial (Checkov missing or
+  outside its supported range, no assembly, a template not scanned), the dependency audit did not run or
+  its coverage was partial, the Guard security baseline did not run or left unknowns (cfn-guard missing
+  or outside its supported range, no assembly, a template not evaluated, a `Transform`; `state` adds
+  each not-run gate itself). Otherwise *complete*
 - **Approval required**: the preparation's `Approval required:` line, `human (<reasons>)` (for example
   `human (policy file changed: CLAUDE.md)`), else `none`; `state` adds the classifier's reasons itself,
   so pass `--approval none` unless there is a further reason. A changed policy file is not a Major
@@ -417,7 +636,7 @@ Review snapshot: <id12> (<n> files, policy at <rev12>)   (the script's line, quo
 ### Pre-existing (not caused by this change)
 - F<n> [<severity>] <file>:<line>: <problem> (pre-existing; <source>)   (a Blocker adds: escalate to the stack owner, and why)
 
-Read-only checks: cdk-synth <pass | fail | not run (<reason>)> (validation and cdk-nag: <summary>); logical-ID comparison with <base> <none changed | the logical IDs | not run (<reason>)>; tests <...>; cfn-lint <...>; cfn-guard <...>; cfn-validate <...>; replacement evidence <change-set diff per stack | the ledger's diffs | not run (<reason>)>
+Read-only checks: cdk-synth <pass | fail | not run (<reason>)> (validation and cdk-nag: <summary>); logical-ID comparison with <base> <none changed | the logical IDs | not run (<reason>)>; tests <...>; cfn-lint <...>; cfn-guard <...>; <the Guard security baseline's status line>; cfn-validate <...>; replacement evidence <change-set diff per stack | the ledger's diffs | not run (<reason>)>; <the Checkov scan's status line>; <the dependency audit's status line>
 Counts: Minor <n>, Nit <n>, Pre-existing <n>, Needs runtime <n>, Covered by gate <n>, Rejected <n>, Merged duplicates <n>; <m> Minor/Nit not shown; all saved in <DIR>/findings.md
 Reviewers: <k> of <k> returned (1 Specification fidelity=clean|<n>|incomplete, 2 Data safety and logical IDs=..., 3 Cross-stack contract=..., 4 IAM=..., 5 Secrets and data exposure=..., 6 CDK mechanics=..., 7 Tests=..., 8 Deploy path=..., App code (<Python | Java>)=..., <hand-off reviewer>=...); <raw> raw lines, <merged> merged, <confirmed> confirmed[; external verdict <v>, <n> findings, <c> confirmed][; not sent to the external reviewer: <files>]; External review: <the script's line>
 
@@ -435,10 +654,29 @@ of 2` section comes right after `### For the human reviewer`, one line per earli
 range, and the `Reviewers:` line counts that round's reviewers and names no round (the round is named
 only on the `Snapshot:` line and that heading).
 
+The Guard security baseline's entry, right after cfn-guard's, is its status line character for
+character, counts and coverage included; when the baseline printed no status line, it is the gate as
+recorded, `guard-security-baseline not run (<the reason gates <DIR> gives>)`.
+
+The Checkov scan's entry, right before the dependency audit's, is its status line character for
+character, counts and coverage included; when the scan printed no status line, it is the gate as
+recorded, `checkov not run (<the reason gates <DIR> gives>)`.
+
+The dependency audit's entry, the last of the `Read-only checks:` line, is its status line character for
+character, counts and the off line included; when the audit printed no status line, it is the gate as
+recorded, `dependency-audit not run (<the reason gates <DIR> gives>)`. When the audit report's `Data:`
+line names an imported dataset (`import (<path>)`, where a download reads `download (<URL>)`), `### For
+the human reviewer` ends with this line, the path and the date as that `Data:` line prints them, because
+the audit's result is then only as sound as that local copy:
+
+    Advisory data: imported from <path>, published <date>, not downloaded from OSV
+
 The `External review:` part of the `Reviewers:` line, to the end of the line, is the script's line
 character for character as plain text (no bold, quotes or code span), for example `External review: off
 (configuration)`. A group a reviewer left incomplete names who covered it (`=incomplete, covered by the
-orchestrator`). The JSON line repeats the block: `open` counts the confirmed open Blockers and Majors of
+orchestrator`). `4 IAM=` and `5 Secrets and data exposure=` are the totals the security reviewer's
+`Groups:` line gives them, both `incomplete` when that line leaves out a rule group of the IaC security
+catalogue's Contents. The JSON line repeats the block: `open` counts the confirmed open Blockers and Majors of
 this change (pre-existing, covered and user-deferred ones excluded). Before sending, check: the report
 opens with `state`'s output pasted verbatim, every line including the `<!-- ifs-review-state: ... -->`
 line, nothing reworded, valid or saying invalidated; in a fix round its first line names the round and
@@ -473,7 +711,15 @@ it is not made (item 5). Each round:
 2. Dispatch, in step 2's two waves around the round's synthesis (then run and record the gate, step
    3), the new `Dispatch:` lines of each Claude reviewer whose check groups the delta touches, plus each
    that owns a finding the fix claims to close (out-of-lens head lines do not count), and of the hand-off reviewers when the delta touches
-   their paths. Each prompt is step 2's prompt, then: "Fix round <k> of at most 2.
+   their paths. Run the Guard security baseline and the Checkov scan on the round's synthesised assembly
+   (and the base's, attached to the new snapshot by the round's logical-ID comparison): step 3's commands
+   with `--snapshot <new DIR>` and every option this review's first run of each carried (every `--accept`
+   the user gave, `--timeout`, `--total-timeout`), so an accepted entry is not red again and an
+   unaccepted one is not dropped.
+   Run the dependency audit after the round's tests: step 3's command with `--snapshot <new
+   DIR>` and every option this review's first audit run carried (`references/dependency-audit.md`
+   section 4), by the same interpreter, since a round audited without them can read `off` or `not run`
+   with the fix unaudited. Each prompt is step 2's prompt, then: "Fix round <k> of at most 2.
    Scope: <delta paths>; the whole repository is readable for context. Earlier findings: the F-numbered
    findings in <old DIR>/findings.md. Report each as closed (evidence), open or regressed under its
    number; for every fixed pattern, search the repository for sibling instances and report them as new
@@ -518,11 +764,20 @@ it is not made (item 5). Each round:
 - `references/dispatch.json`: the dispatch manifest (schema `ifs-review-dispatch/1`), from which
   `review-prepare.py` writes the briefs; `references/reviewer-briefs.md`: the briefs' text, by section
 - `references/standalone-review.md`: change modes, read-only synthesis, the gate's commands, severity,
-  rollback; `references/review-dimensions.md`: the CDK checks (CDK- IDs) per check group and reviewer
+  rollback; `references/review-dimensions.md`: the CDK checks (CDK- IDs) per check group and reviewer,
+  with pointers from the security ids it gave up to the catalogue rules that replaced them
+- `references/dependency-audit.md`: where the dependency audit's shared procedure lives (the Python and
+  Java review skills), what it covers in a CDK app, and its entries as CDK findings
 - Read in place under `${CLAUDE_PLUGIN_ROOT}`: `skills/implementing-cdk-from-spec/references/`
-  (`review.md`, `cdk-practices.md`, `review-focus.md`), `core/review/principles-and-architecture-smells.md`,
+  (`review.md`, `cdk-practices.md`, `review-focus.md`), the plugin's security baseline
+  `skills/implementing-cloudformation-from-spec/rules/security-baseline.guard` with
+  `skills/implementing-cloudformation-from-spec/references/security-baseline.md` (how it runs and is
+  read), the AWS IaC security catalogue
+  `skills/iac-security-reviewer/references/security-dimensions.md` (the security reviewer's rules; read
+  it yourself to fill a gap in groups 4 and 5), `core/review/principles-and-architecture-smells.md`,
   the Python and Java review skills' `references/` (lenses, dimensions), `core/contract.md` (section 9)
-  and `core/scripts/` (`review-prepare.py`, `review-snapshot.py`, `spec-external-review.py`)
+  and `core/scripts/` (`review-prepare.py`, `review-snapshot.py`, `spec-external-review.py`,
+  `iac-scan.py` with its map `iac_scan_map.json`, `dependency-audit.py`)
 
 ## Scope
 
@@ -531,6 +786,18 @@ it is not made (item 5). Each round:
   applied fixes
 - "Skip <group>": tell the reviewer that owns it to skip it, in one line after its prompt, name the
   skipped group in the report, and verification is incomplete
+- "Skip the Guard security baseline": do not run it, and pass `--verification "incomplete (Guard
+  security baseline skipped at the user's request)"`; the registered gate stays pending, so `state`
+  reports it as not run as well
+- "Skip the Checkov scan": do not run it, and pass `--verification "incomplete (Checkov scan skipped at
+  the user's request)"`; the registered gate stays pending, so `state` reports it as not run as well.
+  Nothing switches the scan off for a review that is then complete
+- "Skip the dependency audit": do not run it, and pass `--verification "incomplete (dependency audit
+  skipped at the user's request)"`; the registered gate stays pending, so `state` reports it as not run
+  as well. Only the user's saved `dependency_audit` option switches the audit off and lets a review be
+  complete without it. Never pass `--dependency-audit off` for it, or on your own judgment: the
+  preparation registers the audit without that flag, so the audit would print an off line for a review
+  that still lacks it
 - Out of scope: deploying, bootstrapping, running a refactor, drift detection, writing CDK code from a
   spec (`implementing-cdk-from-spec`), plain CloudFormation templates (`reviewing-cloudformation-changes`),
   Terraform (`reviewing-terraform-changes`)

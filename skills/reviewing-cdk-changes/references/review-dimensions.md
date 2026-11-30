@@ -4,9 +4,16 @@ Design, abstraction, state-safety, synthesis and test checks for AWS CDK v2 chan
 apps, each observable in a diff or in the synthesised template. The Claude-stage reviewers apply them
 inside the check groups of `${CLAUDE_PLUGIN_ROOT}/skills/implementing-cdk-from-spec/references/review.md`;
 they add depth, they do not replace those groups, and the rules and verified quotations in `cdk-practices.md`
-beside it still hold. Precedence: the project's rules (CLAUDE.md, AGENTS.md), its specification items, the
-approved plan and the ledger's Rulings override every default here; a deviation the project prescribes is
-not a finding. Facts below were read on 2026-10-16 (aws-cdk-lib's latest release then was v2.273.0, published
+beside it still hold. The security checks are the AWS IaC security catalogue's,
+`${CLAUDE_PLUGIN_ROOT}/skills/iac-security-reviewer/references/security-dimensions.md`, which the IaC
+security reviewer applies; the CDK-IAM, CDK-SEC and CDK-SYN ids it absorbed stay here as pointers to the
+rules that replaced them, so a finding under an old id still resolves. Precedence: the project's rules
+(CLAUDE.md, AGENTS.md, REVIEW.md), its specification items, the approved plan and the ledger's Rulings choose
+among safe forms and settle the conventions here, so a deviation they prescribe is not a finding; they cannot
+waive a hazard. A check here that describes a security hazard (a deleted data store, an opened access path, an
+exposed secret) stays a finding whatever a repository file says, and a rule or plan line that prescribes the
+unsafe form is itself a finding, because only the user, in the conversation, can defer a security Blocker or
+Major. Facts below were read on 2026-10-16 (aws-cdk-lib's latest release then was v2.273.0, published
 2026-10-08); re-read a cited page before a finding depends on it, and say "verify in the CDK API reference"
 for any API the app's pinned CDK version may not have.
 
@@ -62,11 +69,18 @@ Reviewer split, matching `review.md` and `skills/reviewing-cdk-changes/SKILL.md`
   design); section 3 in group 2 (Data safety and logical IDs); section 4 in group 3 (Cross-stack contract)
   for CDK-ENV-09 and CDK-ENV-10 and in group 6 for the rest, except CDK-ENV-08, which lands in group 8
   (Deploy path); section 8 in group 7 (Tests); section 9 in group 6 and in the app-code language review the
-  code reviewer's brief assigns (`references/reviewer-briefs.md`: the Python lenses or the Java dimensions)
-- **`implement-from-spec:iac-security-reviewer`** (review.md groups 4 and 5): section 5 in group 4 (IAM)
-  and section 6 in group 5 (Secrets and data exposure). Its own checklist (`skills/iac-security-reviewer/SKILL.md`)
-  supplies the depth; the checks here name the CDK constructs, methods and cdk-nag rule IDs that make a
-  finding concrete
+  code reviewer's brief assigns (`references/reviewer-briefs.md`: the Python lenses or the Java dimensions).
+  Inside group 2 it also applies the catalogue's retention and deletion rules, IAC-SEC-34 to IAC-SEC-38,
+  and reports such a finding under the CDK-STA check with the catalogue rule as the shared ID
+  (`CDK-STA-05, IAC-SEC-34`); it does not read the rest of the catalogue
+- **`implement-from-spec:iac-security-reviewer`** (review.md groups 4 and 5): every rule group of the
+  catalogue whose trigger the change meets, on the construct code and the synthesised templates, with the
+  catalogue's "IAM identity policies and roles" and "Trust, resource policies and confused deputy" groups in
+  group 4 (IAM) and its other groups in group 5 (Secrets and data exposure). Here it applies the two checks
+  that stay in section 5, CDK-IAM-05 and CDK-IAM-08, in group 4, and reads a check here for the mechanics
+  of a defect whose security consequence the catalogue's "Reviewer split" gives it; the pointer entries of sections 5 and 6 and of CDK-SYN-07 send a former id to its
+  catalogue rule. The main conversation merges the security reviewer's data-store findings with the code
+  reviewer's
 - review.md group 1 (Specification fidelity) and the evidence rules of group 8 are not restated here; they
   apply as written
 - A check outside a reviewer's sections that it happens to see is reported in one line and left to the
@@ -87,15 +101,15 @@ a Blocker whatever the check below says. A latent path (an input no current call
 check's default.
 
 - **Blocker**: a stateful resource this change can delete or replace (including through a changed
-  construct ID or path); a secret exposed in code, context, environment variables, Outputs or the template;
-  an IAM wildcard or a public principal with no accepted reason; public access, or encryption weaker
-  than the items require, on data they keep private; a removed or renamed export still imported; a change that cannot synthesise
-  or fails validation; red tests; an unplanned dependency
+  construct ID or path); a removed or renamed export still imported; a change that cannot synthesise or
+  fails validation; red tests; an unplanned dependency. A secret exposed, an IAM wildcard, a public
+  principal, public access or weak encryption on private data: each takes its catalogue rule's Severity
+  field (IAC-SEC-60 to IAC-SEC-68, IAC-SEC-01, IAC-SEC-11, the S3 and encryption groups), not a class here
 - **Major**: a defect that bites on a later deploy, in another account, Region or stage, or that silently
-  weakens a safeguard: a hand-written policy where a grant exists, a removal policy left to the construct
-  default, hard-coded account or Region inside a construct, synth-time non-determinism, token misuse that
-  renders a wrong template, a snapshot test as the only proof, a cdk-nag acknowledgement without a reason
-  or wider than one construct
+  weakens a safeguard: a hand-written policy where a grant exists (its breadth is graded by the catalogue),
+  hard-coded account or Region inside a construct, synth-time non-determinism, token misuse that renders a
+  wrong template, a snapshot test as the only proof. A removal policy left to the construct default
+  (IAC-SEC-34), deletion protection (IAC-SEC-35) and cdk-nag acknowledgements (IAC-SEC-92) are graded there
 - **Minor**: worth fixing in this change if quick: a construct API that leaks the CloudFormation layer,
   boolean behaviour toggles, duplicated construct configuration, test hygiene
 - **Nit**: optional polish (props naming, import style, documentation of defaults)
@@ -568,7 +582,8 @@ check's default.
 - **Instead:** `Stack.of(self).account`, `.region`, `.partition`, `Stack.of(self).format_arn(...)`, or the
   construct's attribute (`bucket.bucket_arn`); concrete environments belong only in the `env=` at the app
   entry point
-- **Severity:** Major; Blocker when the literal ARN grants IAM access to another account (CDK-IAM-06)
+- **Severity:** Major; Blocker when the literal ARN grants IAM access to another account, a security
+  consequence reported under IAC-SEC-12 of the catalogue
 - **Source:** https://github.com/aws/aws-cdk/blob/main/packages/aws-cdk-lib/README.md — "`formatArn()` can
   be used to build an ARN from components. It will automatically use the region and account of the stack";
   https://github.com/aws/aws-cdk/blob/main/docs/DESIGN_GUIDELINES.md — "Do not use `Fn::Sub` in constructs"
@@ -714,59 +729,29 @@ check's default.
 
 ## 5. IAM and grants (CDK-IAM)
 
+The security checks of this section moved into the AWS IaC security catalogue,
+`${CLAUDE_PLUGIN_ROOT}/skills/iac-security-reviewer/references/security-dimensions.md`, whose rules name the
+CDK forms (Python first, Java where it differs), the cdk-nag rule ids and the sources; the IaC security
+reviewer applies them in review.md group 4 (IAM). Each former id below keeps its heading and names the rule
+that replaced it; `id-migration.json` beside the catalogue lists every move. CDK-IAM-05 and CDK-IAM-08 stay here
+in full: they are correctness checks (a permission that is missing at runtime, or that arrives after its
+consumer runs), which the IaC security reviewer applies in group 4 with their CDK- id.
+
 ### CDK-IAM-01 Hand-written policy statements where a grant exists
 
-- **Look for:** `iam.PolicyStatement(actions=["s3:GetObject", ...], resources=[bucket.arn_for_objects("*")])`
-  added with `add_to_policy`, `add_to_role_policy` or `add_to_principal_policy` (Java `addToPolicy`) for a
-  resource the app owns that has `grant_*` methods or a `grants` property
-- **Why it matters:** hand-written actions drift from what the resource needs (KMS decrypt for an
-  encrypted bucket is a common omission or over-grant), and the grant's scoping is lost
-- **Instead:** `bucket.grant_read(fn)` / `bucket.grantRead(fn)`, or `bucket.grants.read(fn)` where the
-  app's CDK version has Grants classes
-- **Severity:** Major
-- **Source:** https://docs.aws.amazon.com/cdk/v2/guide/best-practices.html — "The AWS CDK grants only the
-  minimal permissions required for the function to read from the bucket"
+Now IAC-SEC-05 (a hand-written statement where a `grant_*` method would scope it), IAC-SEC-01 (wildcards).
 
 ### CDK-IAM-02 Over-broad grants and wildcard statements
 
-- **Look for:** `table.grant(role, "*")` or `grant(role, "dynamodb:*")`; `grant_full_access` or
-  `grant_read_write` where the items need read; `resources=["*"]` on resource-scoped actions; cdk-nag
-  `AwsSolutions-IAM5` findings
-- **Why it matters:** the role can delete or rewrite data it only needs to read; a compromised function
-  gets the whole service
-- **Instead:** the narrowest named grant; for a generic `grant`, list the exact actions; resource ARNs
-  from the construct
-- **Severity:** Blocker for `*` actions or resources without the reason the items accept; Major for a
-  broader named grant than the items need
-- **Source:** https://github.com/cdklabs/cdk-nag/blob/main/RULES.md — AwsSolutions-IAM5 "The IAM entity
-  contains wildcard permissions and does not have a cdk-nag rule suppression with evidence for those
-  permission"
+Now IAC-SEC-01.
 
 ### CDK-IAM-03 AWS managed policies on workload roles
 
-- **Look for:** `iam.ManagedPolicy.from_aws_managed_policy_name("AdministratorAccess")`, `*FullAccess`,
-  `PowerUserAccess` in `managed_policies=` or `add_managed_policy`; cdk-nag `AwsSolutions-IAM4`
-- **Why it matters:** many AWS managed policies do not restrict resource scope, so the role reaches every
-  resource of the service in the account
-- **Instead:** grants or scoped statements; a managed policy only when the items name it (for example
-  the Lambda basic execution role, with a reason in the acknowledgement)
-- **Severity:** Blocker for administrator or full-access policies without an accepted reason; Major
-  otherwise
-- **Source:** https://github.com/cdklabs/cdk-nag/blob/main/RULES.md — AwsSolutions-IAM4 "Currently, many
-  AWS managed policies do not restrict resource scope"
+Now IAC-SEC-06.
 
 ### CDK-IAM-04 Imported roles modified by the app
 
-- **Look for:** `iam.Role.from_role_arn(self, "R", arn)` without `mutable=False` for a role another team or
-  stack owns, followed by grants to it; `role.without_policy_updates()` missing where a construct must not
-  add statements
-- **Why it matters:** CDK attaches new policies to a role it does not own, widening another owner's
-  principal from this app's deploy
-- **Instead:** `mutable=False` and an explicit request to the owner for the permissions, or a role the
-  app creates
-- **Severity:** Major
-- **Source:** https://github.com/aws/aws-cdk/blob/main/packages/aws-cdk-lib/aws-iam/README.md — "The
-  default is 'true', which means the role may be modified as part of the deployment"
+Now IAC-SEC-07.
 
 ### CDK-IAM-05 Grants and policy additions that silently do nothing
 
@@ -785,36 +770,11 @@ check's default.
 
 ### CDK-IAM-06 Principals broader than the caller
 
-- **Look for:** `iam.AnyPrincipal()`, `iam.StarPrincipal()`, `iam.ArnPrincipal("*")` in an **Allow**
-  statement of a trust or resource policy; `iam.AccountRootPrincipal()` or `iam.AccountPrincipal(<other
-  account>)` where the items name one role; a `grant_*` to another account's principal with no condition.
-  Read the synthesised statement's `Effect` and `Condition` first: `AnyPrincipal` in a **Deny** (the
-  statement `enforce_ssl=True` adds) narrows access and is not a finding
-- **Why it matters:** with `*` in an Allow, the resource policy alone admits any caller the conditions do
-  not exclude; an account principal delegates authority to the whole account, so any identity there that
-  the account's own policies allow gets in, rather than the one caller the items name
-- **Instead:** the specific role or service principal, with `conditions` (`aws:SourceArn`,
-  `aws:SourceAccount`, `aws:PrincipalOrgID`) as the security reviewer's checklist describes
-- **Severity:** Blocker for a public principal without a tightening condition or accepted reason; Major
-  for an account root where one caller is specified
-- **Source:** https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_elements_principal.html —
-  "We strongly recommend that you do not use a wildcard (*) in the Principal element"; "This delegates
-  authority to the account. When you allow access to a different account, an administrator in that account
-  must then grant access to an identity"; https://github.com/aws/aws-cdk/blob/main/packages/aws-cdk-lib/aws-s3/lib/bucket.ts —
-  `enforceSSLStatement` uses `effect: iam.Effect.DENY` with `principals: [new iam.AnyPrincipal()]`
+Now IAC-SEC-11 (public principals), IAC-SEC-12 (account principals).
 
 ### CDK-IAM-07 AwsCustomResource with ANY_RESOURCE
 
-- **Look for:** `cr.AwsCustomResource(..., policy=cr.AwsCustomResourcePolicy.from_sdk_calls(resources=cr.AwsCustomResourcePolicy.ANY_RESOURCE))`;
-  several `AwsCustomResource` instances in one stack each adding grants
-- **Why it matters:** the SDK call may act on any resource, and the stack's singleton provider function
-  accumulates every instance's permissions
-- **Instead:** `resources=[specific ARNs]` or `from_statements` with scoped statements
-- **Severity:** Blocker for `ANY_RESOURCE` without a reason the items accept (a resource wildcard,
-  review.md Blocker class), whether the calls read or write; Major for several instances whose scoped
-  grants accumulate on the shared provider role
-- **Source:** https://github.com/aws/aws-cdk/blob/main/packages/aws-cdk-lib/custom-resources/README.md —
-  "the function's role will eventually accumulate the permissions/grants from all resources"
+Now IAC-SEC-01.
 
 ### CDK-IAM-08 Deploy-time consumers that race their grant
 
@@ -830,140 +790,44 @@ check's default.
 
 ## 6. Secrets and data exposure (CDK-SEC)
 
+Every check of this section moved into the AWS IaC security catalogue (section 5 names it), which the IaC
+security reviewer applies in review.md group 5 (Secrets and data exposure) with all its rule groups other
+than the two IAM ones. Each former id below keeps its heading and names the rules that replaced it; where it
+names several, each covers the part in parentheses; `id-migration.json` beside the catalogue lists every move.
+
 ### CDK-SEC-01 Plain-text secrets in code, props or context
 
-- **Look for:** `SecretValue.unsafe_plain_text("...")` / `SecretValue.unsafePlainText(...)`, password or
-  token literals in props, secrets in `cdk.json` context or passed with `--context`, a `CfnParameter`
-  default value holding a secret. (`SecretValue.cfn_parameter` already throws unless the parameter has
-  `no_echo=True`; `NoEcho` masks the value in describe calls but not in a template default)
-- **Why it matters:** the secret lands in the repository, the cloud assembly and the template, readable
-  by anyone with access to any of them
-- **Instead:** `SecretValue.secrets_manager("id", json_field="password")`, `secretsmanager.Secret` with
-  generated values, or `SecretValue.ssm_secure`
-- **Severity:** Blocker
-- **Source:** https://github.com/aws/aws-cdk/blob/main/packages/aws-cdk-lib/README.md —
-  "`SecretValue.unsafePlainText(secret)`: stores the secret as plain text in your app and the resulting
-  template (not recommended)"; https://github.com/aws/aws-cdk/blob/main/packages/aws-cdk-lib/core/lib/secret-value.ts —
-  "CloudFormation parameter must be configured with "NoEcho""
+Now IAC-SEC-60.
 
 ### CDK-SEC-02 Secrets unwrapped into environment variables and strings
 
-- **Look for:** `secret.secret_value.unsafe_unwrap()` / `unsafeUnwrap()` passed into Lambda `environment`,
-  container `environment` (not `secrets`), tags, names or string concatenation; cdk-nag
-  `AwsSolutions-ECS2`
-- **Why it matters:** environment variables and resource properties are readable through describe calls
-  and the console by anyone with read access, and many resources log them
-- **Instead:** pass the secret's ARN or name and read it at runtime (`secret.grant_read(fn)`); ECS
-  `secrets={"DB_PASSWORD": ecs.Secret.from_secrets_manager(secret)}`
-- **Severity:** Blocker when a secret value reaches environment variables or tags; Major otherwise.
-  Outputs are reported under CDK-SEC-03
-- **Source:** https://github.com/aws/aws-cdk/blob/main/packages/aws-cdk-lib/core/lib/secret-value.ts —
-  "This method has 'unsafe' in the name on purpose!"; https://github.com/cdklabs/cdk-nag/blob/main/RULES.md —
-  AwsSolutions-ECS2
+Now IAC-SEC-63.
 
 ### CDK-SEC-03 Sensitive values in CfnOutput
 
-- **Look for:** `CfnOutput(value=...)` of a secret, a connection string with credentials, a generated
-  password attribute, or a presigned URL
-- **Why it matters:** outputs are stored and shown in plain text to anyone who can describe the stack
-- **Instead:** output the secret's ARN or name, never its value
-- **Severity:** Blocker
-- **Source:** https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/outputs-section-structure.html —
-  "CloudFormation doesn't redact or obfuscate any information you include in the `Outputs` section"
+Now IAC-SEC-65.
 
 ### CDK-SEC-04 S3 exposure, transport and encryption
 
-- **Look for:** a public grant path: `public_read_access=True`, `bucket.grant_public_access()`, or a bucket
-  policy Allow to `AnyPrincipal` without a narrowing condition, together with `block_public_access`
-  weakened from `BlockPublicAccess.BLOCK_ALL`; separately, `block_public_access` weakened with no grant yet
-  (defence in depth); encryption weaker than the items require (`S3_MANAGED` where they name a KMS key,
-  `encryption=BucketEncryption.UNENCRYPTED`); `enforce_ssl` missing or `False` on buckets, queues and
-  topics (verify the prop in the CDK API reference); KMS keys without `enable_key_rotation=True`; cdk-nag
-  `AwsSolutions-S2`, `-S10`, `-SQS4`, `-SNS3`, `-KMS5`
-- **Why it matters:** the data becomes readable by anyone, or travels or rests weaker than the items
-  require. An omitted setting is not exposure by itself: the L2's `block_public_access` default keeps new
-  buckets non-public, and S3 encrypts every new object with SSE-S3 since 2023-01-05, so an omitted
-  `encryption` means SSE-S3, not plaintext; compare the effective setting with what the items require
-- **Instead:** `BLOCK_ALL`, `enforce_ssl=True`, encryption with the key the items name, key rotation on
-  customer managed keys
-- **Severity:** Blocker for a public grant path or encryption weaker than the items require on data they
-  keep private; Major for missing TLS enforcement, key rotation, or a weakened public access block with no
-  grant
-- **Source:** https://github.com/cdklabs/cdk-nag/blob/main/RULES.md — AwsSolutions-S2 "The S3 Bucket does
-  not have public access restricted and blocked"; AwsSolutions-S10 "The S3 Bucket or bucket policy does not
-  require requests to use SSL"; https://docs.aws.amazon.com/AmazonS3/latest/userguide/bucket-encryption.html —
-  "Starting January 5, 2023, all new object uploads to Amazon S3 are automatically encrypted";
-  https://github.com/aws/aws-cdk/blob/main/packages/aws-cdk-lib/aws-s3/lib/bucket.ts — `blockPublicAccess`
-  "@default - CloudFormation defaults will apply. New buckets and objects don't allow public access"
+Now IAC-SEC-20 (public access block), IAC-SEC-22 (public grant path), IAC-SEC-25 (bucket `enforce_ssl`),
+IAC-SEC-29 (encryption weaker than the items require), IAC-SEC-30 (key rotation), IAC-SEC-32 (queue and topic
+`enforce_ssl`).
 
 ### CDK-SEC-05 Network exposure through security groups
 
-- **Look for:** `ec2.Peer.any_ipv4()` / `Peer.anyIpv4()` or `any_ipv6()` in `add_ingress_rule`,
-  `connections.allow_from_any_ipv4(...)`, `allow_default_port_from_any_ipv4`, wide port ranges, and
-  `allow_all_outbound=True` (the default) where the items restrict egress; cdk-nag `AwsSolutions-EC23`
-- **Why it matters:** the security group admits traffic from any address, or lets the resource send to
-  anywhere. Whether it is reachable from the internet also depends on the subnet's route to an internet
-  gateway and a public address: report "permits ingress from any address" as the fact, and internet
-  reachability only when the diff or `cdk.out` shows a public subnet or internet-facing load balancer
-- **Instead:** `connections.allow_from(other_sg, port)` between constructs; explicit egress rules with
-  `allow_all_outbound=False`
-- **Severity:** Blocker for administrative or database ports open to any address on a resource in a
-  public subnet or behind an internet-facing load balancer; Major otherwise, `unsure` when the placement
-  is not in the change
-- **Source:** https://github.com/cdklabs/cdk-nag/blob/main/RULES.md — AwsSolutions-EC23 "The Security
-  Group allows for 0.0.0.0/0 or ::/0 inbound access"
+Now IAC-SEC-40 (ingress), IAC-SEC-46 (`allow_all_outbound`).
 
 ### CDK-SEC-06 Unauthenticated endpoints
 
-- **Look for:** `fn.add_function_url(auth_type=FunctionUrlAuthType.NONE)`; API Gateway methods whose
-  effective authorization is none: `authorization_type=AuthorizationType.NONE`, or no authorizer on the
-  method and none in `default_method_options` on the method's resource or the `RestApi` (methods inherit
-  those defaults, so a method without a local authorizer may still be protected; read the synthesised
-  `AuthorizationType`); REST APIs without request validation; cdk-nag `AwsSolutions-APIG4`, `-COG4`,
-  `-APIG2`
-- **Why it matters:** anyone who finds the URL can invoke the function or API
-- **Instead:** `FunctionUrlAuthType.AWS_IAM`, an IAM, Cognito or Lambda authorizer, as the items specify
-- **Severity:** Blocker when the items do not allow anonymous access; Minor for missing request
-  validation alone
-- **Source:** https://github.com/cdklabs/cdk-nag/blob/main/RULES.md — AwsSolutions-APIG4 "The API does not
-  implement authorization"; https://github.com/aws/aws-cdk/blob/main/packages/aws-cdk-lib/aws-lambda/README.md —
-  "To create a Function URL which can be called anonymously, pass `authType: FunctionUrlAuthType.NONE`";
-  https://github.com/aws/aws-cdk/blob/main/packages/aws-cdk-lib/aws-apigateway/README.md — "Unless
-  explicitly overridden, the specified defaults will be applied across all `Method`s"
+Now IAC-SEC-54.
 
 ### CDK-SEC-07 Secret rotation not picked up by consumers
 
-- **Look for:** a consumer resource other than the rotation target (an application setting, an endpoint
-  or connection definition) that receives a Secrets Manager value through `SecretValue.secrets_manager`
-  while the items expect rotation; a rotation schedule added with no plan for those consumers; cdk-nag
-  `AwsSolutions-SMG4`. The rotation target itself (the database the rotation function updates) is not
-  stranded by rotation
-- **Why it matters:** CloudFormation re-reads the secret only when the consuming resource is updated, so
-  after rotation that consumer keeps the old value until its next update
-- **Instead:** consumers that read the secret at runtime and refresh it; trace the path from rotation
-  function to target to every consumer before reporting. Forcing a property change on each rotation is a
-  workaround the README describes, not a default
-- **Severity:** Minor; Major when the items require rotation
-- **Source:** https://github.com/aws/aws-cdk/blob/main/packages/aws-cdk-lib/README.md — "you must also
-  change at least one property on the resource where you are using the secret, to force CloudFormation to
-  re-read the secret"
+Now IAC-SEC-67.
 
 ### CDK-SEC-08 cdk-nag acknowledgements that hide findings
 
-- **Look for:** `Validations.of(app)` or `Validations.of(stack).acknowledge(...)` (cdk-nag v3), or
-  `NagSuppressions.add_stack_suppressions` (v2), covering a rule for many constructs; a missing or
-  formulaic `reason`; an `AwsSolutions-IAM5` acknowledgement without the finding-specific suffix
-  (`AwsSolutions-IAM5[Action::s3:*]` in v3, `applies_to` in v2); an acknowledgement for a fix made only by a
-  raw override (CDK-API-07); a removed nag pack
-- **Why it matters:** a broad acknowledgement silences future violations of the same rule in that scope
-  without anyone reviewing them
-- **Instead:** acknowledge on the narrowest construct, per finding, with a reason that names the item
-  or evidence; fix rather than acknowledge where a prop exists
-- **Severity:** Major; Blocker when the acknowledgement covers a public-access, encryption or wildcard
-  finding without an accepted reason
-- **Source:** https://github.com/cdklabs/cdk-nag/blob/main/README.md — "In v3, each finding must be
-  acknowledged individually"; https://docs.aws.amazon.com/cdk/v2/guide/policy-validation-synthesis.html
-  ("Suppression is scope-based", quoted in `cdk-practices.md` section 7)
+Now IAC-SEC-92.
 
 ## 7. Synthesis mechanics: tokens, aspects, assets (CDK-SYN)
 
@@ -1074,14 +938,15 @@ check's default.
 ### CDK-SYN-07 Asset paths broader than the asset
 
 - **Look for:** `lambda_.Code.from_asset(".")`, `from_asset("..")` or the repository root; an asset
-  directory that contains `cdk.out`, `.git`, a virtual environment, tests, `.env` files or credentials; no
-  `exclude=` list; `exclude` relied on together with `bundling` (it has no effect there)
-- **Why it matters:** the asset hash changes on unrelated edits (every deploy updates the function), the
-  package grows, and local secrets are uploaded to the staging bucket
+  directory that contains `cdk.out`, `.git`, a virtual environment or tests; no `exclude=` list; `exclude`
+  relied on together with `bundling` (it has no effect there)
+- **Why it matters:** the asset hash changes on unrelated edits (every deploy updates the function) and
+  the package grows
 - **Instead:** point the asset at the handler directory, or bundle from a narrow source with an explicit
   output
-- **Severity:** Minor; Blocker when the staged asset under `cdk.out` contains credentials (inspect the
-  staged files; a `.env` filename alone is `unsure`)
+- **Severity:** Minor
+- **Security part:** now IAC-SEC-68 (credentials or `.env` files staged with the asset and uploaded to the
+  staging bucket); this check keeps the hash and size effects
 - **Source:** https://github.com/aws/aws-cdk/blob/main/packages/aws-cdk-lib/core/lib/fs/options.ts —
   "Has no effect on Assets bundled using the `bundling` property"; https://docs.aws.amazon.com/cdk/v2/guide/assets.html —
   "the AWS CDK creates a copy of the asset in the cloud assembly directory"
@@ -1338,13 +1203,15 @@ check's default.
 - Specification fidelity, the Blocker classes, the output format and replacement evidence: review.md
   groups 1 and 8 and `skills/reviewing-cdk-changes/SKILL.md` steps 3 to 5 with its `references/standalone-review.md`; a claim that nothing is
   replaced needs `cdk diff --method change-set`, never a template diff
-- IAM and exposure depth beyond the CDK forms above (policy-document consistency, confused-deputy
-  conditions, KMS key policies, bootstrap roles): `skills/iac-security-reviewer/SKILL.md`
+- Security: IAM, trust and resource policies, exposure, encryption, secrets, data-store protection,
+  logging, the supply chain and deployment roles, and scanner suppressions:
+  `skills/iac-security-reviewer/references/security-dimensions.md`, the shared AWS IaC security catalogue
+  (sections 5 and 6 and CDK-SYN-07 point there)
 - The rules and quotations behind logical IDs, removal policies, cross-stack values, cdk-nag set-up,
   template tools, dependency pinning and `cdk refactor`: `cdk-practices.md`, not repeated here
 - Rule violations the tools already report on the synthesised templates (the default validation plugin,
   cdk-nag, cfn-lint, cfn-guard): reviewers treat tool output as leads tagged *(tool)* and judge the
-  acknowledgements (CDK-SEC-08), not the rules themselves
+  acknowledgements (the catalogue's IAC-SEC-92), not the rules themselves
 - Language-level review of the app code (naming, error handling, typing beyond section 9): the Python
   lenses (`skills/reviewing-python-changes/references/review-lenses.md`) and the Java dimensions
   (`skills/reviewing-java-changes/references/review-dimensions.md`) as the code reviewer's brief assigns
@@ -1354,7 +1221,7 @@ check's default.
 - Running anything against an account (deploy, bootstrap, `cdk refactor`) is out of scope: the skill
   never deploys. Reviewing their configuration is not: the synthesizer, qualifier and asset contract are
   checked statically under CDK-SYN-11. CDK Pipelines definitions and deployment-role permissions get their
-  depth from `skills/iac-security-reviewer/SKILL.md` (roles) and the plan's owner; the code reviewer reports
+  depth from the catalogue (IAC-SEC-87, deployment roles) and the plan's owner; the code reviewer reports
   what it sees in one line
 
 ## Sources
@@ -1436,4 +1303,5 @@ Plugin files:
 
 - `${CLAUDE_PLUGIN_ROOT}/core/review/principles-and-architecture-smells.md` (shared principles)
 - `${CLAUDE_PLUGIN_ROOT}/skills/implementing-cdk-from-spec/references/review.md` and `cdk-practices.md`
-- `${CLAUDE_PLUGIN_ROOT}/skills/iac-security-reviewer/SKILL.md`
+- `${CLAUDE_PLUGIN_ROOT}/skills/iac-security-reviewer/SKILL.md` and its
+  `references/security-dimensions.md` (the AWS IaC security catalogue)

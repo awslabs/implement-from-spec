@@ -23,6 +23,9 @@ digraph threat_model {
 
     settings [label="Claude settings\n(managed, user):\nplugin options", shape=note, fillcolor="#F1F3F4"];
     buildtool [label="Project's build tool\n(Maven, Gradle), offline:\nruns the build configuration", fillcolor="#F1F3F4"];
+    checkov [label="Checkov (the user's install,\noutside the repository):\nprivate HOME, cwd, TMPDIR,\nallowlisted env, offline flags", fillcolor="#F1F3F4"];
+    scantree [label="Private scan tree (read-only)\nand template copies (0700,\noutside the repository)", shape=cylinder, fillcolor="#F1F3F4"];
+    guard [label="cfn-guard (the user's install,\noutside the repository):\nthe plugin's security-baseline.guard,\nprivate HOME, cwd, TMPDIR,\nallowlisted env", fillcolor="#F1F3F4"];
 
     subgraph cluster_plugin {
       label="B2  plugin hooks and scripts (hooks/hooks.json)"; style="dashed"; color="#188038"; fontcolor="#188038";
@@ -33,7 +36,8 @@ digraph threat_model {
       revscripts [label="Review scripts: review-prepare.py,\nreview-snapshot.py, review-risk.py", fillcolor="#E6F4EA"];
       speccheck [label="Specification checks:\nspec-trace.py, spec-layout.py\n(print, write nothing)", fillcolor="#E6F4EA"];
       installer [label="Setup: doctor.py,\ninstall.py", fillcolor="#E6F4EA"];
-      audit [label="Dependency audit:\ndependency-audit.py, its OSV and\nPyPI modules, Gradle init script", fillcolor="#E6F4EA"];
+      audit [label="Dependency audit:\ndependency-audit.py, its OSV, PyPI\nand Terraform modules, Gradle init script", fillcolor="#E6F4EA"];
+      iacscan [label="Checkov gate and\nGuard security baseline:\niac-scan.py,\niac_scan_map.json", fillcolor="#E6F4EA"];
       gatestate [label="Gate state\n$CLAUDE_PLUGIN_DATA/\nspec-approval-gate", shape=cylinder, fillcolor="#E6F4EA"];
       isostate [label="Isolation state\n$CLAUDE_PLUGIN_DATA/\nreview-isolation", shape=cylinder, fillcolor="#E6F4EA"];
       reviewhome [label="Review home\n~/.local/state/\nspec-external-review", shape=cylinder, fillcolor="#E6F4EA"];
@@ -42,6 +46,7 @@ digraph threat_model {
       active [label="Activation records\n~/.local/state/\nimplement-from-spec/active", shape=cylinder, fillcolor="#E6F4EA"];
       timing [label="Timing log (opt-in)\n~/.local/state/\nimplement-from-spec/hook-timing", shape=cylinder, fillcolor="#E6F4EA"];
       auditstate [label="Advisory cache (Maven, pypi/), build output\n~/.local/state/implement-from-spec/\nadvisories, dependency-audit", shape=cylinder, fillcolor="#E6F4EA"];
+      iacstate [label="Scanner output (private)\n~/.local/state/\nimplement-from-spec/iac-scan", shape=cylinder, fillcolor="#E6F4EA"];
     }
 
     subgraph cluster_repo {
@@ -64,12 +69,13 @@ digraph threat_model {
     label="B6  vendor downloads and advisory data"; style="dashed"; color="#B06000"; fontcolor="#B06000";
     vendors [label="Vendor hosts\n(HTTPS only)", fillcolor="#FEF7E0"];
     osv [label="OSV Maven and PyPI exports\n(fixed HTTPS addresses, one host)", fillcolor="#FEF7E0"];
+    scannerhosts [label="Checkov's own network paths:\nPyPI update check, Prisma Cloud,\nmodule hosts (closed in the gate)", fillcolor="#FEF7E0"];
   }
 
   { rank=same; claude; subagents; }
-  { rank=same; gate; askhook; notice; review; revscripts; speccheck; installer; audit; }
+  { rank=same; gate; askhook; notice; review; revscripts; speccheck; installer; audit; iacscan; }
   { rank=same; gatestate; reviewhome; setupstate; snapshots; }
-  { rank=same; inference; reviewer; aws; vendors; osv; }
+  { rank=same; inference; reviewer; aws; vendors; osv; scannerhosts; }
 
   user -> claude [label="1"];
   claude -> user [label="2"];
@@ -112,4 +118,16 @@ digraph threat_model {
   buildtool -> repo [label="27", dir=back];
   audit -> snapshots [label="27"];
   audit -> repo [label="28 (lock and pin files, read as data)", dir=back];
+  claude -> iacscan [label="29, 32"];
+  revscripts -> iacscan [label="29, 32 (register)", style=dotted];
+  iacscan -> repo [label="29, 32 (candidate files, git objects)", dir=back];
+  iacscan -> scantree [label="29, 32"];
+  iacscan -> checkov [label="29"];
+  checkov -> scantree [label="29", dir=back];
+  iacscan -> iacstate [label="29, 32"];
+  iacscan -> snapshots [label="29, 32 (assembly in, reports and gates out)"];
+  checkov -> scannerhosts [label="30 (closed)", style=dashed];
+  audit -> repo [label="31 (.tf, .tf.json, lock files, read as data)", dir=back];
+  iacscan -> audit [label="31 (module sources)", style=dotted];
+  iacscan -> guard [label="32 (template and rules copies)"];
 }

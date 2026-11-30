@@ -62,7 +62,17 @@ Every new variable and output: name, type, description, default; which variables
 Each CLAUDE.md invariant the change touches and how the design satisfies it.
 
 ## 6. Provider version check
-Any resource that needs a newer provider than the current constraint: the minimum version and why.
+Any resource that needs a newer provider than the current constraint: the minimum version and why. Then
+every provider requirement and module call the change adds or changes, with its source address, its
+version (a provider constraint; a registry module's exact version or a git source's full commit hash) and
+where that version comes from (the specification, the repository's other roots and modules, or "the
+plan's own choice"), and the dependency check's result for it (`dependency-audit.py check
+'terraform:provider:<address>@<constraint>' 'terraform:module:<source>@<version>'`, SKILL.md step 3) in
+one of three forms: "no IAC-DEP rule broken (named coordinates only; no provider or module advisory
+coverage)"; the rule it breaks, with its id and remedy, and the open question or approval line that raises
+it; or "not checked (<reason>)", a local module source ("not judged here") included. Last, each root whose
+`.terraform.lock.hcl` the change must add or update, and the operator command that writes it, which
+downloads the providers. "No provider or module change" when there is none.
 
 ## 7. Pre-apply manual checks
 What the operator verifies before apply, including the spec's open questions about live state.

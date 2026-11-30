@@ -81,7 +81,7 @@ Copy this checklist into the reply and tick it off:
 Java review:
 - [ ] 1 review-prepare run (snapshot, risk, briefs, dependency-audit registration, external stage); scope lines printed
 - [ ] 2 Every Dispatch line (code reviewer, security reviewer, security hand-off) and, on `External review: runner`, the runner dispatched in one message
-- [ ] 3 Project tests, then the dependency audit, run while the stages work; each test result recorded with record-gate; the audit's status line kept
+- [ ] 3 Project tests, then the dependency audit, then the IaC hand-off gates the preparation registered, run while the stages work; each test result recorded with record-gate; every status line kept
 - [ ] 4 Findings merged and verified (evidence, counter-evidence, attribution, gate coverage); every audit entry a finding (references/dependency-audit.md); severity set
 - [ ] 5 Findings saved with save-findings; the state block printed by `state` (it verifies the snapshot); report written and checked against its rules
 - [ ] 6 Standalone, on the user's answer: fixes applied and reviewed in fix rounds (cap 2); each round: review-prepare and `delta`, both reviewers dispatched with the F-numbers, tests and audit run again, `state --fix-round <k> --previous <DIR>`, a `### Fix round <k> of 2` section giving every earlier F-number closed, open or regressed
@@ -132,6 +132,7 @@ Dispatch: <reviewer> skill=implement-from-spec:<skill> model=opus brief=<DIR>/br
 External review: <the script's status line> | runner (dispatch the runner)
 Runner: skill=implement-from-spec:running-external-review model=sonnet policy=<optional|required|unknown> brief=<DIR>/briefs/external-review.md
 <the dependency audit's registration line, below>
+<on an IaC security hand-off: Checkov scan: pending, and for CloudFormation or CDK Guard security baseline: pending>
 ```
 
 Exit 3: the tree changed while it ran; run it once more. Exit 1 or 64: read stderr, fix the arguments
@@ -147,6 +148,11 @@ environment or from a settings file inside the repository, refused because a rep
 the check off. `Required gate: dependency-audit not run (registration failed: <why>)`: the preparation's
 own not-run record, when the audit's script could not register the gate. Whichever line it is, step 3
 runs the audit.
+
+A security hand-off to an IaC reviewer (step 2) registers the IaC gates after it: `Checkov scan: pending`
+for Terraform, CloudFormation or CDK files, `Guard security baseline: pending` for CloudFormation or CDK
+(or `Required gate: <name> not run (registration failed: <why>)`). They are this review's required gates
+too: one step 3 does not run leaves verification incomplete, never complete without a scanner result.
 
 Print the `Review snapshot:`, `Risk:` and `Approval required:` lines, then one line: "Reviewing N files,
 M lines changed in <packages>." Over 500 lines or 10 files, say so and suggest splitting; over 1,000
@@ -306,6 +312,46 @@ never chosen from the build files yourself, because a project holding both build
 by both and either may be the one that ships; and `--dependency-audit on` when the user asks for the
 audit in this review although their saved option is off; never `off` (Scope).
 
+**IaC hand-off gates.** Whenever step 1 printed their line, `Checkov scan: pending` or `Guard security
+baseline: pending` or the preparation's `Required gate: <name> not run (registration failed: <why>)` for
+either (a failed registration still leaves verification incomplete, and the run records what it can),
+after the audit, each command in the foreground with the Bash `timeout` at 600000. The run,
+the outcomes, the exit codes and the `--accept` rule are the IaC reviews' own:
+`${CLAUDE_PLUGIN_ROOT}/skills/reviewing-terraform-changes/references/checkov-gate.md` for Checkov and
+`${CLAUDE_PLUGIN_ROOT}/skills/implementing-cloudformation-from-spec/references/security-baseline.md` for
+the baseline. Each run records its gates itself: record nothing for them, and never run `checkov` or
+`cfn-guard` yourself.
+
+    python3 -I "${CLAUDE_PLUGIN_ROOT}/core/scripts/iac-scan.py" guard --snapshot <DIR> --stack <guard-stacks> \
+        [--assembly change.out [--base-assembly base.out]]
+    python3 -I "${CLAUDE_PLUGIN_ROOT}/core/scripts/iac-scan.py" scan --snapshot <DIR> --stack <stacks> \
+        [--assembly change.out [--base-assembly base.out]]
+
+`<stacks>` names every stack the hand-off covers, comma-separated in this order, so one scan records the
+gate `checkov` for all of them: `terraform` for Terraform files (its default roots, the root modules that
+reach the changed files), `cloudformation` for templates (the templates the change adds or modifies),
+`cdk` for CDK construct code; for example `--stack terraform,cloudformation`. `guard` runs only with a
+Guard line printed, `<guard-stacks>` the hand-off's CloudFormation and CDK part, as security-baseline.md
+section 1 and the CDK review run it: `--stack cloudformation` for templates, `--stack cdk` for CDK code,
+`--stack cloudformation,cdk` for both, in one run and one gate record.
+With `cdk`, both commands take `--assembly change.out` (and `--base-assembly base.out` when
+`<DIR>/synth/base.out` is attached): this review synthesises nothing, so without a cloud assembly the CDK
+review's synth gate attached they record `not run (no synthesised assembly: ...)` themselves, and
+verification is incomplete with that reason. Run them all the same; never synthesise for them.
+
+Every entry of their reports is yours to triage (step 4), under its IAC-SEC rule of the catalogue
+(`${CLAUDE_PLUGIN_ROOT}/skills/iac-security-reviewer/references/security-dimensions.md`), as section 3 of
+`checkov-gate.md` and section 8 of `security-baseline.md` say: source `checkov` or `guard baseline`,
+merged with the hand-off reviewer's finding on the same resource and rule.
+
+Terraform files in the hand-off are not run through the Terraform declaration audit (IAC-DEP-01 to
+IAC-DEP-10): this review's dependency audit does not read them, and the hand-off registers no audit of
+its own. The hand-off security reviewer still applies IAC-SEC-80 and IAC-SEC-81 to them, and a Terraform
+review of those files (`reviewing-terraform-changes`) runs the audit. A hand-off of paths no scanner can
+read (a template dict inside a `.py` file, a CI workflow, a Packer file, documentation) dispatches the
+security reviewer alone: no Checkov or Guard gate is registered for it, and nothing above runs on those
+paths.
+
 **Waiting for the stages** (contract section 9; fix rounds too). Each Agent call returns at once
 ("Async agent launched"); the subagent's reply arrives later as its completion notification, exactly one per Agent
 call, and each notification starts a turn of its own. Run every gate command in the
@@ -351,8 +397,8 @@ promises it, with nothing of yours still running: the report is the review's las
    starts, never proof: follow the path and look for counter-evidence (a guard, a validator, a caller
    that never passes the value, a configuration that already protects it):
    - **Confirmed**: the code proves it; it goes to findings.md and, by its severity, into the report,
-     tagged *(Claude)* for either Claude reviewer, *(external)*, *(both)* or with the hand-off
-     reviewer's name
+     tagged *(Claude)* for either Claude reviewer, *(external)*, *(both)*, *(checkov)*, *(guard
+     baseline)* or with the hand-off reviewer's name
    - **Rejected**: one line of evidence (the code, an item, a doc quote) in its findings.md disposition
    - **Needs runtime verification**: only a running or deployed system, or an experiment the review may
      not write (a probe test, a scratch program), could settle it; name the check, never run it
@@ -407,7 +453,7 @@ is undone and named in the report. Then two calls, each its own Bash call (contr
    once, every severity and disposition, one line each, `F<n> <the finding line> Disposition: <confirmed |
    rejected: <evidence> | covered by gate: <command> | needs runtime: <the check> | pre-existing |
    deferred: <the user's agreement>>. Source: <Claude | external | both | hand-off reviewer |
-   dependency audit>.`, then
+   dependency audit | checkov | guard baseline>.`, then
    `Q<n> <external question>: <answer | for the user>` lines, the report's `Reviewers:` line, and the
    security reviewer's `Groups:` and `Could not complete:` lines as it returned them. Only this way: never the Write tool, since the snapshot directory lies outside the project. The quoted heredoc
    keeps backticks and `$` as written; the closing `IFS_FINDINGS` stands alone on its line:
@@ -448,7 +494,7 @@ Scope: N files, M lines changed in <packages>
 - <file>:<lines>: <why a human should read this hunk>   (as many as the risk warrants, highest blast radius first)
 
 ### Blockers
-- F<n> <the finding line in full: [Blocker] <file>:<line> - <dimension> (<check ID>) - <problem> (<item ID or TC-xxx>). Why: ... Evidence: ... Fix: ...> Source: <Claude | external | both | <hand-off reviewer> | dependency audit>.   (an advisory the user accepted adds: (deferred: <the user's words>))
+- F<n> <the finding line in full: [Blocker] <file>:<line> - <dimension> (<check ID>) - <problem> (<item ID or TC-xxx>). Why: ... Evidence: ... Fix: ...> Source: <Claude | external | both | <hand-off reviewer> | dependency audit | checkov | guard baseline>.   (an advisory the user accepted adds: (deferred: <the user's words>))
 
 ### Major
 - F<n> <the finding line in full> Source: <source>.   (a Major the user agreed to defer, an accepted advisory included, adds: (deferred: <the agreement>))
@@ -463,7 +509,7 @@ Scope: N files, M lines changed in <packages>
 - F<n> [<severity>] <file>:<line>: <problem> (pre-existing; <source>)   (a Blocker adds: Escalation: <who should know and why>)
 
 Spec and test-case sync: <items touched, or none: no business-logic change>; specification <updated: IDs and files | not updated>; test cases <updated: TC-xxx and matrix rows | not updated>   (when the project keeps a specification tree)
-Quality gate: <command> <pass | fail | not run (<reason>)>; ...; <the dependency audit's status line>   (the tests as recorded with record-gate; the audit last)
+Quality gate: <command> <pass | fail | not run (<reason>)>; ...[; <the Guard security baseline's status line>][; <the Checkov scan's status line>]; <the dependency audit's status line>   (the tests as recorded with record-gate; the IaC hand-off gates only when registered; the audit last)
 Counts: Minor <n>, Nit <n>, Pre-existing <n>, Needs runtime <n>, Covered by gate <n>, Rejected <n>, Merged duplicates <n>; <m> Minor/Nit not shown; all saved in <DIR>/findings.md
 Reviewers: <k> of <k> returned (Correctness=<clean | n | incomplete>, Design=..., Patterns=..., Extensibility=..., Safety/security=..., Maintainability=..., Readability=..., Contract files=..., Documentation fidelity=..., <hand-off reviewer>=... | hand-off none required); <raw> raw lines, <merged> merged, <confirmed> confirmed[; external verdict <v>, <n> findings, <c> confirmed; change digest <d>][; not sent to the external reviewer: <files>]; External review: <the script's line>
 
@@ -487,7 +533,8 @@ character for character, counts and the off line included (for example `...; Dep
 (configuration: <source>)`). `dependency-audit-coverage` gets no entry of its own: the status line's
 last field carries the coverage. When the audit printed no status line (it was skipped, or stopped
 before one), the entry is the gate as recorded, `dependency-audit not run (<the reason gates <DIR>
-gives>)`.
+gives>)`; the same holds for an IaC hand-off gate that did not run, `checkov not run (<reason>)` or
+`guard-security-baseline not run (<reason>)`, a pending one included.
 When the audit report's `Data:` line names an imported dataset (`import (<path>)`, where a download
 reads `download (<URL>)`), `### For the human reviewer` ends with this line, the path and the date as
 that `Data:` line prints them, because the audit's result is then only as sound as that local copy:
@@ -518,8 +565,8 @@ Severity classes:
 
 The state, exactly as contract section 9 defines it (the arguments of `state`):
 
-- **Blocked**: a confirmed open Blocker, a red gate (red tests or a failed dependency audit), or a
-  confirmed open security Blocker or Major
+- **Blocked**: a confirmed open Blocker, a red gate (red tests, a failed dependency audit, Checkov scan or
+  Guard baseline), or a confirmed open security Blocker or Major
 - **Changes requested**: a confirmed open Major the user has not agreed to defer
 - **No blocking findings**: neither of the above. It is a recommendation, never an approval: the person
   who ran the review approves
@@ -604,7 +651,8 @@ raised, a test they asked for) is round k+1's fix, reviewed the same way; after 
    can read `off` or `not run` with the fix unaudited. The preparation registered it anew for `<NEW>` (a
    registration line reading `off` does not stand when the user asked for the audit: the run with
    `--dependency-audit on` records the gate itself); a dependency finding closes only as
-   `references/dependency-audit.md` section 4 says. Merge and verify as in step 4; save the round's
+   `references/dependency-audit.md` section 4 says. Then each IaC hand-off gate the round's preparation
+   registered, with every option its first run carried. Merge and verify as in step 4; save the round's
    findings with `save-findings <NEW>`: every earlier F-number with its status, then the round's new
    findings under the next F-numbers. Print the block with this full call, the round flags included, in
    every round, the last one included (the other arguments as in step 5):

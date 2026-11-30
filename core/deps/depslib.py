@@ -32,7 +32,7 @@ PROBES_DIR = HERE / "probes"
 DETECT_VARIABLES = {"deps_dir": str(HERE)}
 
 USER_AGENT = "implement-from-spec-setup (python-urllib)"
-EX_UNAVAILABLE = 69          # a required dependency is missing or too old (the core scripts' convention)
+EX_UNAVAILABLE = 69          # a required dependency is missing, too old or unsupported (the core scripts' convention)
 STACKS = ("terraform", "cdk", "cloudformation", "java", "python", "external-review")
 LEVELS = ("required", "optional")
 LABELS = ("official", "community")
@@ -126,6 +126,18 @@ def _str_list(value: object) -> bool:
     return isinstance(value, list) and all(isinstance(v, str) and v for v in value)
 
 
+def _env_map(value: object) -> bool:
+    """True when value is absent, or an object of upper-case names to string values that are safe to add
+    to a subprocess's environment (no credential, PATH or HOME variable — same rule as a recipe step's
+    own `env`, STEP_ENV_NAME_RE/STEP_ENV_DENY_RE). A detect or verify command never inherits anything new
+    beyond this: callers merge it onto a copy of the current environment, they never replace it."""
+    if value is None:
+        return True
+    return isinstance(value, dict) and all(
+        isinstance(k, str) and isinstance(v, str) and STEP_ENV_NAME_RE.match(k) and not STEP_ENV_DENY_RE.search(k)
+        for k, v in value.items())
+
+
 def validate_manifest(data: dict, keys_dir: Path = KEYS_DIR) -> List[str]:
     """Returns every schema problem; an empty list means the manifest is valid."""
     errs: List[str] = []
@@ -184,6 +196,9 @@ def validate_manifest(data: dict, keys_dir: Path = KEYS_DIR) -> List[str]:
                 for raw, arg in zip(det["command"], argv):
                     if "{deps_dir}" in raw and not Path(arg).is_file():
                         errs.append(f"{p}.detect.command: bundled file {raw} not found")
+        if not _env_map(det.get("env")):
+            errs.append(f"{p}.detect.env must be an object of upper-case names to string values, "
+                        "no credential, PATH or HOME variables")
         stub = dep.get("stub")
         if stub is not None:
             if not _str_list(stub.get("paths")) or not _str_list(stub.get("probe")):
@@ -214,6 +229,15 @@ def validate_manifest(data: dict, keys_dir: Path = KEYS_DIR) -> List[str]:
                     errs.append(f"{p}.minimum.recommended.source missing (the page or decision that sets it)")
                 if not rec.get("why"):
                     errs.append(f"{p}.minimum.recommended.why missing (what an older release lacks)")
+        mx = dep.get("maximum_exclusive")
+        if mx is not None:
+            if not re.fullmatch(r"\d+(\.\d+)*", str(mx.get("version", ""))):
+                errs.append(f"{p}.maximum_exclusive.version must be dotted digits")
+            elif mn is not None and re.fullmatch(r"\d+(\.\d+)*", str(mn.get("version", ""))) and \
+                    version_at_least(mn["version"], mx["version"]):
+                errs.append(f"{p}.maximum_exclusive.version must be above minimum.version")
+            if not mx.get("source"):
+                errs.append(f"{p}.maximum_exclusive.source missing (the page or decision that sets it)")
         if not _str_list(dep.get("verify", ["x"])):
             errs.append(f"{p}.verify must be an argument array")
         if not isinstance(dep.get("windows"), str) or "WSL" not in dep.get("windows", ""):
@@ -395,6 +419,13 @@ def version_at_least(have: str, need: str) -> bool:
     return a + [0] * (width - len(a)) >= b + [0] * (width - len(b))
 
 
+def supported_range(minimum: Optional[str], maximum_exclusive: Optional[str]) -> str:
+    """The versions a dependency accepts, as the doctor and setup print them (">= 1.6.0", ">= 3.3.19, < 3.5");
+    empty when the manifest sets neither bound."""
+    return ", ".join(part for part in (f">= {minimum}" if minimum else "",
+                                       f"< {maximum_exclusive}" if maximum_exclusive else "") if part)
+
+
 def extract_version(regex: Optional[str], output: str) -> Optional[str]:
     if not regex:
         return None
@@ -423,6 +454,7 @@ def check_dep(system: System, name: str, dep: dict, project: Optional[Path],
     rec = (dep.get("minimum") or {}).get("recommended") or {}
     res = {"name": name, "status": "missing", "path": None, "version": None,
            "minimum": (dep.get("minimum") or {}).get("version"), "recommended": rec.get("version"),
+           "maximum_exclusive": (dep.get("maximum_exclusive") or {}).get("version"),
            "notes": [], "warnings": []}
     if project is not None:
         for rel in dep.get("project_local", []):
@@ -446,7 +478,14 @@ def check_dep(system: System, name: str, dep: dict, project: Optional[Path],
             res["notes"].append(f"{path} is a placeholder, not an installation ({' '.join(stub['probe'])} exited {rc})")
             res["path"] = None
             return res
-    rc, out = system.run([path] + argv[1:], timeout=30)
+    # Checkov's `--version` imports its update_checker, which otherwise reaches out to pypi.org on every
+    # detect and verify call (install.py's post-install verify is the same check_dep call, since `verify`
+    # falls back to `detect.command` and no dependency sets a different one). `detect.env` lets the manifest
+    # ask for a variable here without the gate's every other command inheriting it: this is the one place
+    # detect/verify commands run, and the merge adds to env_for_detect_or_verify's copy of the process
+    # environment rather than replacing it.
+    env = env_for_detect_or_verify(system, det.get("env"))
+    rc, out = system.run([path] + argv[1:], timeout=30, env=env)
     version = extract_version(det.get("version_regex"), out)
     res["version"] = version
     if version is None:
@@ -463,6 +502,14 @@ def check_dep(system: System, name: str, dep: dict, project: Optional[Path],
     if res["minimum"] and not version_at_least(version, res["minimum"]):
         res["status"] = "too-old"
         return res
+    # An exclusive upper bound is for a consumer that accepts only the releases it was tested against (the
+    # Checkov scan gate): a newer release is not a better one there, so it is a gap like a too-old one, and
+    # setup never replaces it (the user installs a release of the range through the channel they used).
+    if res["maximum_exclusive"] and version_at_least(version, res["maximum_exclusive"]):
+        res["status"] = "unsupported"
+        res["notes"].append(f"{version} is outside the supported range "
+                            f"{supported_range(res['minimum'], res['maximum_exclusive'])}")
+        return res
     res["status"] = "ok"
     # Below the recommended version the tool works, with a weaker guarantee: a warning, never a gap.
     if res["recommended"] and not version_at_least(version, res["recommended"]):
@@ -474,6 +521,16 @@ def detect_argv(dep: dict) -> List[str]:
     """The detect command with its {deps_dir} placeholders expanded (a probe file bundled under
     core/deps/, such as the template cloudformation-validate validates because it has no --version)."""
     return [expand(a, DETECT_VARIABLES) for a in dep["detect"]["command"]]
+
+
+def env_for_detect_or_verify(system: System, extra: Optional[Dict[str, str]]) -> Dict[str, str]:
+    """The environment for a detect command (also the environment check_dep's verify call runs with,
+    since `verify` is never a separate execution — see check_dep). Adds `detect.env` on top of a copy of
+    the process environment; it never replaces it, so a dependency's env entry cannot drop or narrow
+    anything the command would otherwise inherit."""
+    env = dict(system.environ)
+    env.update(extra or {})
+    return env
 
 
 def is_ok(result: Optional[dict]) -> bool:
@@ -534,7 +591,8 @@ def evaluate(manifest: dict, system: System, stacks: Sequence[str], conditions: 
         row = check_dep(system, name, dep, project, extra)
         row.update(level=level, purpose=dep["purpose"], needed_for=reasons,
                    group=dep.get("group"), installable=dep.get("installable", True),
-                   minimum_source=(dep.get("minimum") or {}).get("source"))
+                   minimum_source=(dep.get("minimum") or {}).get("source"),
+                   maximum_exclusive_source=(dep.get("maximum_exclusive") or {}).get("source"))
         rows[name] = row
     # Alternatives: one member of a group satisfies it (Maven or Gradle; pipx or uv).
     groups: Dict[str, List[str]] = {}

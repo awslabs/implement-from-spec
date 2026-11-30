@@ -3,6 +3,314 @@
 Versions follow semantic versioning: a major version changes the gate's approval grammar or the
 specification input formats, a minor version adds a stack or a check, a patch fixes or updates facts.
 
+## Unreleased
+
+### Added
+
+- Shared AWS IaC security catalogue (decided 2026-11-27, `docs/design-notes.md`, "IaC security review"):
+  `skills/iac-security-reviewer/references/security-dimensions.md`, the rules of the security reviewer of
+  every Terraform, CloudFormation and CDK review and fix round, whichever skill dispatches it
+  (`reviewing-terraform-security` for the change's Terraform files, `iac-security-reviewer` for its
+  templates and CDK apps). It covers Terraform with `hashicorp/aws` 6.x, CloudFormation templates (SAM
+  included) and CDK v2 apps in Python and Java with the templates they synthesise, its facts read on
+  2026-11-27: 95 rules `IAC-SEC-nn` in 12 groups, IAM identity policies and roles; trust, resource
+  policies and confused deputy (OIDC, SAML and Cognito trust, IRSA, EKS Pod Identity and access entries
+  included); S3 and object stores; encryption and keys; network exposure; compute and instance metadata;
+  entry points and the edge; data stores and recovery; secrets and state; logging, detection and
+  guardrails; supply chain and deployment; and scanner suppressions. Each rule says what to look for in
+  each of the three syntaxes, why it matters with its source, the safe form, its severity, when it applies
+  and what is not a finding. A rule's control type decides how far it reaches: a hazard is graded from its
+  effective exposure; a required control is Major when the specification, the repository's rules, a
+  stated compliance regime or a demonstrated exposure requires it; optional hardening (AWS WAF, IAM
+  database authentication, a customer managed key, an IMDS hop limit of 1, egress restriction, an upper
+  bound on a root provider constraint with a committed lock file) is at most a Nit marked `unsure`. The
+  reviewer reads the groups whose trigger the change meets (three always apply) and gives every group's
+  outcome on its `Groups:` line. A scanner suppression (`checkov:skip`, CloudFormation `Metadata`, a cdk-nag
+  acknowledgement, a cfn-lint ignore, Guard `SuppressedRules`) is judged as if it were absent: the hazard
+  under its own rule and the suppression under IAC-SEC-92, whatever reason it gives
+- Checkov gate, `core/scripts/iac-scan.py scan` (gates `checkov` and `checkov-coverage`, `checkov` a
+  required gate of every Terraform, CloudFormation and CDK review): in every such review and fix round,
+  the implementing skills' review step included (they never run Checkov themselves and report the
+  review's result), Checkov scans
+  the Terraform root modules the change touches (each root whole, with the local modules it calls inside
+  the repository; the script maps each changed directory to the roots that reach it, so a changed child
+  module is scanned inside its callers, and the review names roots with `--root` only on your word), the
+  CloudFormation templates the change adds or modifies, or the CDK cloud assembly the synth gate already
+  produced (nested assemblies and nested stacks included; nothing is synthesised for the scan), one scan
+  naming every stack a change holds (`--stack terraform,cloudformation`, `cloudformation,cdk`, up to all
+  three) so that one gate record covers the whole change, and runs its
+  `secrets` framework over the same files, so a hard-coded password or key fails the gate under IAC-SEC-60
+  without the value reaching any report. Checkov runs offline and hardened: on a private, read-only copy
+  of the files (no `.checkov.yaml`, no `.terraform/`, no link that leaves the repository, no special file),
+  with an environment built from nothing, its update check off, module downloads off, no platform call, a
+  time limit, and a launcher that is never one inside the repository; no Terraform command and no project
+  code runs. The map `core/scripts/iac_scan_map.json` names each check's catalogue rule and disposition:
+  `gate` (a new failure fails the gate), `conditional` (judged against the rule's Applies when, never
+  failing the gate alone, such as a customer managed key check) or `informational` (not a finding under
+  the catalogue; listed, never failing), optionally per framework: the S3 public access block checks
+  `CKV_AWS_53` to `CKV_AWS_56` are `gate` for Terraform's `aws_s3_bucket_public_access_block` and
+  `conditional` on CloudFormation and CDK templates, where they also fire on a bucket that declares no
+  public access block, which new buckets apply by default (an explicit flag that is not true is the Guard
+  baseline's finding). Coverage and findings are separate results: the gate passes only with complete
+  coverage and no new failure of a `gate` check; it fails on such a failure whatever the coverage; it is
+  incomplete when coverage is partial (a parse error, nothing scanned where files were expected, an
+  excluded file, a local module outside the repository). A check the map does not hold is listed as
+  "severity unclassified, triage required": the review's triage dispositions it, and it neither fails the
+  gate nor keeps it from passing. Findings are compared with the base revision (new, unchanged, fixed;
+  without a usable base, "attribution unknown", which counts as new) and graded under the mapped
+  catalogue rule, never by Checkov's severity; an unchanged failing check on a resource the change
+  modifies is listed apart and reassessed in the review. A base occurrence the candidate no longer shows
+  is "fixed" only with complete coverage of the candidate, otherwise "resolution unknown". You accept an
+  entry by the occurrence id the report prints (`CKV_AWS_20@<12 hex digits>`); every entry of a check in
+  one root by `<root id>:<check id>` (the root id the report's `Root` line prints, `<stack>:<root>`, such
+  as `terraform:envs/prod:CKV_AWS_20`; the root's path alone only while no root of another stack in the
+  scan has that path), and in every root by `*:<check id>`, only when you accept every entry in those
+  words (a bare check id applies only while the check's new entries lie in one root); a secret Checkov
+  found only by its occurrence id. A scan or baseline run that leaves out a stack an earlier run of that
+  gate on the same snapshot covered is refused (exit 64), so a narrower run never replaces a red result.
+  Suppressions the change adds, changes or removes are listed with
+  whether a reason is given, never the reason's text. The report carries check and rule ids, paths, line
+  ranges and resource addresses, never code, evaluated values or Checkov's raw output
+- Checkov in setup: `core/deps/dependencies.json` lists Checkov `>=3.3.19,<3.5` as optional and recommended
+  for the terraform, cloudformation and cdk stacks, installed as a uv tool (`uv tool install --python
+  ">=3.10,<3.14" "checkov>=3.3.19,<3.5"`) or with pipx; Checkov itself needs Python 3.10 to 3.13, which
+  uv downloads as a managed CPython when the system has none. `/implement-from-spec:setup` says what it
+  buys. cfn-guard is now listed for the cdk stack too, as optional, for the Guard security baseline on
+  the synthesised templates
+- An exclusive maximum version for a dependency (`maximum_exclusive` in `core/deps/dependencies.json`):
+  the doctor reports a release at or above it as `unsupported`, a gap that setup reports with the range
+  to install and never replaces. Checkov 3.5 and later is reported this way
+- Guard security baseline, `skills/implementing-cloudformation-from-spec/rules/security-baseline.guard` (its
+  `cfn-guard test` cases beside it): six mechanical checks of catalogue hazards, a declared S3 public access
+  block with a flag that is not true (IAC-SEC-20), security group ingress from any IPv4 or IPv6 address to an
+  administration or database port, inline or standalone, protocol `-1` and enclosing port ranges included
+  (IAC-SEC-40), RDS storage not encrypted (IAC-SEC-27), a launch template that does not require IMDSv2
+  (IAC-SEC-47), a stateful resource without a retaining `DeletionPolicy` and `UpdateReplacePolicy`
+  (IAC-SEC-34; `Snapshot` retains only on the types CloudFormation can snapshot, so on a DynamoDB table, for
+  example, it is a finding), and a literal value in a secret property (`MasterUserPassword` of RDS, Aurora,
+  DocumentDB and Redshift, an ElastiCache `AuthToken`, a Managed Microsoft AD `Password`, an IAM user's
+  `LoginProfile` password; a secure dynamic reference or a `Ref` passes, and so does the shape CDK
+  synthesises for a reference to a secret it manages: a `Fn::Join` with the delimiter `""` and exactly three
+  parts, `{{resolve:secretsmanager:`, a `Ref` to an `AWS::SecretsManager::Secret` of the template and a
+  brace-free string ending in `}}`) (IAC-SEC-60). A launch template whose
+  `HttpEndpoint` is an intrinsic while `HttpTokens` is not `required`, a DB instance whose
+  `DBClusterIdentifier` is conditional, `UpdateReplacePolicy: Snapshot` on a DocumentDB cluster (which the
+  CloudFormation attribute pages list differently), and a secret built by `Fn::Sub`, a plaintext `ssm`
+  reference, or any other `Fn::Join` (a middle part that is not a `Ref` to an `AWS::SecretsManager::Secret`,
+  such as a parameter's or a custom resource's `Ref`) are unknowns. It runs
+  on every template a CloudFormation change adds or modifies (plus each template `--template` adds, never in
+  their place) and on every template of a CDK cloud assembly (nested assemblies and nested stacks included;
+  a CDK change that also holds standalone templates runs both, `--stack cloudformation,cdk`), in the
+  implementing skills (CloudFormation once on the verified tree, CDK after
+  each wave's synth, each on a snapshot) and in reviews, through `core/scripts/iac-scan.py guard` (cfn-guard
+  `>=3.1.0,<4`, run once per template on a private copy with an environment built from nothing; only its
+  structured JSON is read, since its text reporter aborts on some failing clauses). The CloudFormation and CDK
+  reviews register it as a required gate (`guard-security-baseline`, with `guard-security-baseline-coverage`;
+  preparation prints `Guard security baseline: pending`), and the script records both itself: fail on an
+  introduced finding you have not accepted (a red gate), incomplete on an unknown or a template Guard could
+  not evaluate, not run without cfn-guard or a template. Results are compared with the base (for CDK, the base
+  assembly; without one, attribution is unknown and counts as introduced), and the review reassesses a
+  pre-existing entry on a resource the change modifies, as it does Checkov's. A value given by an intrinsic
+  function, and a template with a `Transform`, is an unknown that leaves coverage incomplete, never a pass. No
+  repository file waives a rule; you accept one for a logical ID in a template in the conversation, by a
+  value the report prints after `to accept:` (the occurrence id `IAC-SEC-nn@<hash>`, or
+  `IAC-SEC-nn:<template>:<LogicalId>`), so the acceptance holds for that template only; the short
+  `IAC-SEC-nn:<LogicalId>` applies only while one template has that logical ID
+- `IFS_IAC_SCAN_CHECKOV=off` and `IFS_IAC_SCAN_CFN_GUARD=off`: switches for tests and evaluations that make
+  `iac-scan.py` find no Checkov or no cfn-guard, so the not-run path can be shown on a machine that has
+  the tool, set in the session's environment or on the scan command alone (the evaluation of the not-run
+  path asks the review for it in its prompt, since an evaluation case cannot set the session's
+  environment). They only turn a tool off: the gate reports `not run (<tool> disabled by <variable>=off:
+  ...)` and security verification is incomplete
+- Terraform declaration audit, `core/scripts/dependency_audit_terraform.py`, the ecosystem `terraform` of
+  `dependency-audit.py`: every Terraform review audits the provider and module declarations and the
+  `.terraform.lock.hcl` files from the committed files alone, with a structural parser (nothing evaluated,
+  no Terraform command, no network), the test files Terraform runs for a configuration (`.tftest.hcl`,
+  `.tftest.json`) included. A root module is a directory with a provider configuration, a backend or a
+  cloud block, or a lock file, and also one that requires providers or declares resources while no module
+  call names it. Rules IAC-DEP-01 to IAC-DEP-10: a root module without a lock file (Major; Minor for a root
+  inferred because nothing calls it), a provider missing from the lock file or locked with no `h1:` or
+  `zh:` checksum, a locked version outside the declared constraints (each Major); a
+  registry module without an exact version, a git source with `depth` in its query or without exactly one
+  decoded `ref` that is a full commit hash, or a Mercurial source without exactly one decoded `rev` that is
+  a full 40-hex changeset id, a
+  module archive fetched by URL or from S3 or GCS (Blocker over plain http), a local module source that
+  leaves the repository (each Major); a provider without an explicit source address (Minor), each an
+  IAC-SEC-81 finding; static credentials in an `aws` or `awscc` provider block (IAC-DEP-09, an
+  IAC-SEC-80 finding): a literal `secret_key` or `token` is a Blocker, a literal `access_key` alone Minor,
+  and the entry names the argument and line, never the value; and a committed `.terraform/modules`,
+  `.terraform/providers`, `.terraform/plugins` or `terraform.d/plugins` directory, which Terraform reads in
+  place of the pinned release (IAC-DEP-10, Blocker, an IAC-SEC-81 finding). Same gates, status line, reports and
+  acceptance as the Java and Python audits; each entry is a finding at its catalogue rule's severity, which
+  can sit below the audit's class (a tag ref on a module the organisation owns is Minor under IAC-SEC-81),
+  while a failed audit stays red until the declaration is fixed or you accept the entry. A declaration
+  outside the parser's subset (an interpolated source, a function call, a heredoc) makes the result
+  partial, never clean, as do `root module not established` (a directory that is a root only if nothing
+  calls it, while a module call that could name it was not read), `test file not read` (a test file
+  with no configuration to run it), `query file not read` (a `.tfquery.hcl` or `.tfquery.json` file in a
+  directory with no configuration file) and `too many entries` (more than the audit's entry limit). The
+  Terraform review registers the audit with `--ecosystem
+  terraform`, so a run that audits another ecosystem records `not run (registered ecosystem not audited:
+  ...)`, never a pass.
+  `implementing-terraform-from-spec` checks every provider and module the plan names before approval
+  (`dependency-audit.py check 'terraform:module:<source>@<version>' 'terraform:provider:<address>@<constraint>'`,
+  rules IAC-DEP-04 to IAC-DEP-08, which need no repository)
+- CDK dependency audit: every CDK review now audits the app's own Python or Java dependencies with
+  `dependency-audit.py`, as the Python and Java reviews do (a Java app's build tool resolves its
+  dependencies at review time, offline requested, as in the Java review); each entry is a CDK finding
+  (`PY-DEP-01` or `JAVA-DEP-01`). The review names the ecosystem from the app's language (`--ecosystem
+  pypi`, or `maven` for a Java app unless Python Lambda assets sit beside it, when both are audited),
+  because the audit's own selection would take a repository's Terraform files and pass with the app
+  unaudited.
+  `implementing-cdk-from-spec` checks every new or changed dependency the plan names against the advisory
+  data before approval, and its command rule `cdk-advisory-data-import` asks before an advisory data import
+- `skills/iac-security-reviewer/references/id-migration.json`: every former security id (`TF-SEC`,
+  `CFN-SEC`, `CFN-IAM`, `CDK-SEC`, `CDK-IAM` and the security-relevant `TF-PRV`, `TF-MOD`, `TF-IDM`,
+  `TF-DRF`, `CFN-REU`, `CFN-CR`, `CDK-SYN` and others, 72 in all) mapped to the catalogue rules that
+  replaced it, or marked as staying in its review file or retired, so earlier findings and graders
+  still resolve
+
+### Changed
+
+- `reviewing-terraform-changes`, `reviewing-cloudformation-changes` and `reviewing-cdk-changes`: their
+  security reviewer works from the shared catalogue and cites an `IAC-SEC-nn` rule per finding, with a
+  `Groups:` line; the security sections of the three `references/review-dimensions.md` files are pointers
+  to it, and the CloudFormation and CDK code reviewer applies its retention and deletion rules (IAC-SEC-34
+  to IAC-SEC-38) in its Data safety group. The precedence rule is stated once: the project's rules,
+  specification and plan choose among safe forms and settle conventions, but a hazard stays a finding
+  whatever a repository file says; only you, in the conversation, can defer a security Blocker or Major.
+  The `Read-only checks:` line gains the Checkov gate, the Guard baseline (CloudFormation, CDK) and the
+  dependency audit's status line (Terraform, CDK). tflint stays advisory
+- IaC hand-off gates: a review whose change hands Terraform, CloudFormation or CDK files to an IaC security
+  reviewer (a Python or Java review with a SAM template or a Terraform module beside the code, a Terraform
+  review with templates, a CloudFormation review with Terraform files) registers and runs that stack's
+  gates as required gates of its own: the Checkov gate for any of the three, the Guard baseline for
+  templates and CDK code, through the same commands as the IaC reviews, one scan naming every stack. A
+  hand-off gate that does not run leaves verification incomplete, so such a review no longer reads
+  complete on the reviewer's reading alone. A review that synthesises nothing records `not run (no
+  synthesised assembly: ...)` for CDK code
+- A missing or unusable Checkov (not installed, outside `>=3.3.19,<3.5`) makes the gate `not run` with the
+  install remedy, so security verification is incomplete; it never blocks a review by itself. The same
+  holds for a CDK review without cfn-guard, whose Guard baseline did not run
+- A CDK app in a language that is neither Python nor Java (a TypeScript app, for example) now ends its
+  review with security verification incomplete: the review passes `--ecosystem pypi` for its Python Lambda
+  assets, and with none the dependency audit reads `not run (no Python dependency file: ...)`; the report
+  says that the app's own (Node) dependencies were not audited
+- Severity changes, each recorded in the catalogue:
+  - A secret value unwrapped into a Lambda or container environment variable (formerly CDK-SEC-02, now
+    IAC-SEC-63) is Major by default, as CFN-SEC-03 already was; Blocker in tags, names or descriptions, or
+    when the change shows a reader beyond the consumer
+  - KMS key rotation (IAC-SEC-30) is Major only where the specification, the repository's rules or a
+    compliance regime requires it; otherwise a Nit marked `unsure`, where TF-SEC-09 and the CDK encryption
+    check made it Major
+  - A root provider constraint without an upper bound (TF-PRV-03) is at most a question, a Nit marked
+    `unsure`, when the root's lock file is committed, since the lock file selects the version; Major only
+    when no lock file is committed for that root
+  - An access key id without its secret access key is a Nit marked `unsure`, not a hard-coded secret: AWS
+    authenticates only with both (IAC-SEC-60, IAC-SEC-80). The Terraform declaration audit, whose lowest
+    class is Minor, reports a literal `access_key` in a provider block as a Minor IAC-DEP-09 entry
+  - Secret rotation that consumers miss (IAC-SEC-67) and the account detection services, VPC flow logs,
+    access logging, control-plane audit logs and log retention (IAC-SEC-73 to IAC-SEC-77) are Major where
+    required and a Nit marked `unsure` otherwise
+  - Versioning and Object Lock on audit, log and backup buckets (IAC-SEC-26) is Major where a retention,
+    WORM or tamper-resistance requirement exists, and a Nit marked `unsure` otherwise
+  - A cross-account Lambda consumer of an SQS queue on the AWS managed key is not a security finding: it
+    fails to invoke rather than exposes data, and the code review judges it (IAC-SEC-29)
+  - EFS encryption at rest (IAC-SEC-27) follows the service change of 2026-09-04, from which Amazon EFS
+    encrypts every new file system: a new file system with `encrypted = false`, or with it unset for
+    personal, financial or secret data, is Major marked `unsure` until the Region is confirmed to have the
+    change; unset otherwise is not a finding; a file system created earlier keeps the setting it was
+    created with
+- `implementing-terraform-from-spec/references/terraform-practices.md`: secrets in Terraform follow the
+  catalogue (IAC-SEC-64): a service-managed secret first, then a write-only argument fed by an ephemeral
+  resource, then `sensitive` with protected state; a secret read through a data source is persisted in
+  state, so the 0.4.0 advice to read it from Secrets Manager or SSM at run time no longer stands alone
+- `dependency-audit.py`: `--ecosystem terraform` on `audit`, `terraform:module:` and `terraform:provider:`
+  coordinates on `check`; without `--ecosystem`, Terraform files select Terraform only when the project
+  holds no Maven, Gradle or Python dependency file, so Java and Python reviews of a mixed repository are
+  unchanged. The not-run line of a directory with no build file of any kind names Terraform files too.
+  `register --snapshot` and `audit --snapshot` now take a comma list of ecosystems in `--ecosystem`: the
+  Java, Python and CDK reviews now register `--ecosystem maven,pypi` (output unchanged for a repository
+  with no infrastructure; Terraform is never selected for them). The audit still selects its
+  ecosystems from the files, and one that covers none of the listed ones (an app beside Terraform files,
+  audited as Terraform alone) records `not run (registered ecosystem not audited: ...)`, never a pass of an
+  audit that did not cover the app. The CDK review also registers `--for-stack cdk`: a PyPI side whose
+  project declares no Python dependency does not meet the `maven,pypi` list either, since a CDK app always
+  depends on `aws-cdk-lib` somewhere the audit does not read (`package.json` for a TypeScript app), so a
+  TypeScript app, or a Python app whose audit finds nothing to match, also records `not run (registered
+  ecosystem not audited: the gate was registered for a CDK app's Maven or PyPI dependencies, and the
+  project declares no Python dependency in a file the audit reads, so the app's dependencies are not
+  audited: ...)`, never the pass "no third-party Python dependency declared" would otherwise give
+
+### Known limitations
+
+- No advisory data for Terraform providers or modules in this release: the Terraform audit checks how
+  they are declared, pinned and locked, never whether a version has a known vulnerability. Its status
+  line says "provider advisory coverage not available in this release; module vulnerability coverage not
+  available", which is never "no advisory"
+- Guard resolves no intrinsic function and no transform: a value given by `Ref`, `Fn::If` or a parameter,
+  and every resource of a template with a `Transform` (SAM, `AWS::LanguageExtensions`, a macro), is an
+  unknown that leaves the baseline's coverage incomplete. A review makes no AWS call to fetch the processed
+  template; supply it yourself to complete the coverage. A YAML integer CloudFormation reads differently
+  from Guard (a leading-zero octal such as `026`, `0x`, `0b`, an `_` separator, a sexagesimal `55:06`) and
+  a resource Guard cannot evaluate are coverage items in the same way, never a pass
+- Checkov does not scan a Terraform local module whose source lies outside the repository (or is
+  absolute): that root is not scanned and coverage is partial. Remote modules are never downloaded and
+  are listed as not scanned
+- A CloudFormation template written inline in a Terraform `aws_cloudformation_stack`'s `template_body`
+  heredoc, or a file named `*.tf.json` that is really a CloudFormation template, is Terraform's own file:
+  it gets only the Terraform review's Checkov scan, never the CloudFormation review's gate or the Guard
+  baseline, and Checkov's Terraform framework does not evaluate the string as a CloudFormation template.
+  The Terraform security reviewer judges it by hand
+- Checkov 3.5 and later is refused until the plugin's real-tool tests pass on it; install a release of
+  `>=3.3.19,<3.5`
+- Checkov's secret detectors match known secret formats only: in the plugin's tests, offline Checkov
+  3.3.19 flagged neither made-up keys in a Terraform provider block nor a literal `MasterUserPassword` in
+  a CloudFormation template. IAC-DEP-09 and the Guard baseline's `SECRET_PROPERTY_LITERAL` check those
+  cases mechanically; every other literal secret rests on the security reviewer (IAC-SEC-60)
+- The Checkov gate does not scan a Terraform plan: `terraform show -json` can start provider binaries, and
+  its output holds secrets in plain text
+- Terraform declarations a Python, Java, CloudFormation or CDK review hands off are not run through the
+  Terraform declaration audit (IAC-DEP-01 to IAC-DEP-10): the hand-off security reviewer still applies
+  IAC-SEC-80 and IAC-SEC-81 to them, and a Terraform review of those files runs the audit
+- On macOS the scanner child's memory is not capped (the platform refuses to lower `RLIMIT_DATA`), so only
+  the time and output limits bound a Checkov or Guard run there
+- On a Python without `os.waitid` (the Python 3.9 macOS ships), a process a scanner leaves behind after it
+  exits normally is not killed, because its process group id is no longer reserved once the scanner is
+  reaped
+
+### Security
+
+- Checkov is treated as a tool that reads hostile input: configuration files and external checks the
+  repository could plant are never loaded, the scanner reaches no network, its environment and home
+  directory are private and empty, the scan tree holds only the change's regular files, and every
+  repository value in a report is quoted and escaped as data. cfn-guard gets the same treatment in the
+  Guard baseline: a launcher outside the repository that no one else can write, an environment built from
+  nothing, a private copy of each template, and its standard error (which can quote the template) kept
+  out of every report
+- The scanner off switches can only remove a tool, never name another one, so a repository that sets one
+  (for example through its `.claude/settings.json`) can make a review's verification incomplete but never
+  make it pass
+- Threat model: TM-83 to TM-92 (scanner configuration and external checks, network paths, environment
+  inheritance, scan-tree containment, scanner output carrying repository text, suppressions as
+  repository-authored waivers, the Guard baseline and the Checkov gate reading clean when they are not,
+  Terraform declaration files as hostile input, the CDK review's Java build) and data flows 29 to 32
+- The Terraform review runs no Terraform or TFLint command in the repository but `fmt -check`, and no
+  `plan`, `test` or `init` there whatever the user answers: a committed `.terraform/`, `terraform.d/plugins`
+  or `.tflint.d/plugins`, a `dev_overrides` configuration the project's shell points at, or a symlink made
+  Terraform or TFLint start the repository's code on the reviewer's machine. Validate and TFLint now run
+  in a scratch copy built only from the regular files git tracks (never rsync or `git archive`, whose
+  `export-ignore` could drop a broken file), without those directories in any letter case, state or real
+  tfvars, with any symlink making the check not run, under `env -i` with a private `HOME` and the review's
+  own CLI configuration. Providers come only from a mirror written as an absolute path outside the
+  repository or, after a yes to a question listing every provider and host `terraform providers` prints,
+  the origin registries; modules only after a yes naming their sources; otherwise the check is not run.
+  TFLint copies only repository plugin blocks whose label, source and version match strict patterns,
+  never `deep_check`, credentials or `signing_key`, and installs downloads into the review's own plugin
+  directory. Each committed working directory or mirror is an IAC-SEC-81 finding (IAC-DEP-10), a committed
+  TFLint plugin a Minor one. The implementing skill applies the same rules, judges only tracked
+  directories, and downloads providers only after the user's yes (threat model TM-93)
+
 ## 0.4.0 — 2026-11-25
 
 ### Added

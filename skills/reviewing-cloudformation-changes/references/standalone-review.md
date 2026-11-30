@@ -42,8 +42,13 @@ can read it (never redirect into `<DIR>`: in the implementing skill's gated sess
 denies every write there), and record checks 2 to 5 with `record-gate` (SKILL.md step 3) under
 the names `validate-entry-point`, `cfn-lint`, `cfn-validate`, `cfn-guard-test:<rule>` and
 `cfn-guard-validate`: `pass` when the check is green as defined below, `fail` when it is red, and
-`not-run` with `--reason` when a required check could not run to a result (below), never `fail`. Checks 2
-to 5 are the quality gate; check 6 is evidence for the triage, outside it.
+`not-run` with `--reason` when a required check could not run to a result (below), never `fail`. Check 6,
+the plugin's security baseline, runs through `core/scripts/iac-scan.py guard`, which attaches its report
+and records `guard-security-baseline` and `guard-security-baseline-coverage` itself. Checks 2 to 6 are
+the quality gate; check 7 is evidence for the triage, outside it. The Checkov scan is the quality gate's
+too, run after these checks with SKILL.md step 3's command (`core/scripts/iac-scan.py scan`, which
+attaches its report and records `checkov` and `checkov-coverage` itself); never run `checkov` directly in
+this skill.
 
 1. **Binaries**, read-only:
 
@@ -57,7 +62,8 @@ to 5 are the quality gate; check 6 is evidence for the triage, outside it.
 2. **The project's validate entry point** (for example `scripts/validate.sh`, a Makefile target), when
    it exists: read it first. Run it only when every command in it is one of the read-only checks below
    and it writes nothing inside the repository; it is what the pipeline will judge, so its pass or fail
-   is the validation result. Otherwise run checks 3 to 6 yourself with the invocations it uses
+   is the validation result. Otherwise run checks 3 to 5 yourself with the invocations it uses. Checks
+   6 and 7 run either way: they are the plugin's, not the project's
 
 3. **cfn-lint**, with the project's configuration: `cfn-lint` (it reads `.cfnlintrc*` for templates,
    regions and checks), or `cfn-lint -t '<templates>' --regions <region>` plus
@@ -85,7 +91,25 @@ to 5 are the quality gate; check 6 is evidence for the triage, outside it.
      against the project's rules (a registry rule the project did not adopt is advisory). Never download
      the registry (practices section 12)
 
-6. **The change-set rule**, only on a CloudFormation change set that already exists:
+6. **The plugin's security baseline**, on every template the change adds or modifies, whatever the
+   project's rules and validate entry point do, with SKILL.md step 3's command:
+
+       python3 -I "${CLAUDE_PLUGIN_ROOT}/core/scripts/iac-scan.py" guard --snapshot <DIR> --stack cloudformation
+
+   The script picks the templates, runs the baseline once per template on the candidate and on the base
+   version, reads only cfn-guard's structured JSON (as untrusted data), tells introduced entries from
+   pre-existing ones, attaches its report and records both gates, cfn-guard missing or outside the
+   supported range included (not run, with the reason). Never run `cfn-guard validate` with
+   `rules/security-baseline.guard` yourself, never read or parse its JSON, and never record either gate:
+   a result of your own is not this gate's.
+   `${CLAUDE_PLUGIN_ROOT}/skills/implementing-cloudformation-from-spec/references/security-baseline.md`
+   binds here: the exit codes (section 3), the outcomes (a finding under its IAC-SEC id; an unknown from a
+   `*_UNRESOLVED` rule, `TEMPLATE_TRANSFORM_UNRESOLVED` included, that leaves coverage incomplete, never a
+   finding and never a pass, section 5), the gate records and the user's acceptance with `--accept`
+   (section 7) and the findings (section 8). A template with a `Transform` stays incomplete unless the
+   user supplies its processed template: this review makes no AWS call to get one
+
+7. **The change-set rule**, only on a CloudFormation change set that already exists:
    - The user supplies the JSON `aws cloudformation describe-change-set --output json` printed: attach
      it as `<DIR>/input/change-set.json` (from its file, or `--from -` with the pasted text in a quoted
      heredoc), outside the repository, so the reviewers can read it
@@ -113,7 +137,7 @@ to 5 are the quality gate; check 6 is evidence for the triage, outside it.
      two steps, creating the change set in the pipeline or a dev account and running this rule on its
      describe output
 
-7. **Never in this skill**: `create-stack`, `update-stack`, `delete-stack`, `deploy`, `package` (it
+8. **Never in this skill**: `create-stack`, `update-stack`, `delete-stack`, `deploy`, `package` (it
    uploads to S3), `create-change-set`, `execute-change-set`, `delete-change-set`, `detect-stack-drift`,
    `validate-template` (a service call; cfn-lint and cfn-validate cover it offline), `sam` commands,
    TaskCat, `cfn-lint --output-file` pointed into the repository, or any other mutating `aws` call
@@ -159,26 +183,31 @@ With a plan or specification, `review.md` applies unchanged.
 
 The main conversation sets severity from the code, never from a reviewer or a tool.
 
+- A security finding (an `IAC-SEC-<nn>` rule of the AWS IaC security catalogue,
+  `${CLAUDE_PLUGIN_ROOT}/skills/iac-security-reviewer/references/security-dimensions.md`) takes the class
+  its rule's Severity field gives it, read with the catalogue's control types and applicability rules: a
+  control that is a policy choice (a web ACL, a customer managed key, `sts:ExternalId`) is a finding only
+  when the specification, the repository's rules or a demonstrated exposure requires it, then graded under
+  its rule, otherwise a Nit marked `unsure`. The bullets below never raise or lower such a finding; they
+  grade the defects no catalogue rule owns. A finding filed under a CFN- check with the catalogue rule as
+  its shared ID (`(CFN-UPD-04, IAC-SEC-34)`) is a security finding
 - **Blocker**: every Blocker class in `review.md`; a contradiction of a project invariant or a
-  specification item (CLAUDE.md, the specification, the plan); a trust policy or resource policy whose
-  `Principal` is `"*"` or `AWS: "*"` with no condition that narrows it to the intended callers, unless
-  the items require public access; a public access path the items do not allow (a public access block
-  flag set false, a bucket policy open to `"*"`, `0.0.0.0/0` ingress to a non-public port); a secret as
-  a parameter default, a literal or an output; a stateful resource (table, bucket, key, user pool, log
-  group holding audit data, database) without `DeletionPolicy` or `UpdateReplacePolicy` where the
-  project's rules require them; a change-set rule FAIL with no recorded decision; red validation;
-  custom-named IAM resources while the pipeline's change-set call omits `CAPABILITY_NAMED_IAM` (the
-  change cannot deploy)
-- **Major**: a stateful resource without both policies where no project rule requires them (a later
-  removal or replacement deletes its data: `UpdateReplacePolicy` defaults to `Delete`, and so does
-  `DeletionPolicy` except on RDS clusters and RDS instances outside a cluster, where it defaults to
-  `Snapshot`); deletion protection missing where the resource has it; an IAM action or resource wildcard
-  with no stated reason where no Blocker rule applies; an unconstrained string parameter; hard-coded partition, Region or account; a
-  Guard rule without PASS and FAIL fixtures; a test that would pass with the resource removed; a resource
-  no item asks for, when a specification is in scope; a property or action name that may not exist
+  specification item (CLAUDE.md, the specification, the plan) that no catalogue rule owns; a change-set
+  rule FAIL with no recorded decision; red validation; custom-named IAM resources while the pipeline's
+  change-set call omits `CAPABILITY_NAMED_IAM` (the change cannot deploy)
+- **Major**: an unconstrained string parameter; hard-coded partition, Region or account; a Guard rule
+  without PASS and FAIL fixtures; a test that would pass with the resource removed; a resource no item
+  asks for, when a specification is in scope; a property or action name that may not exist
 - **Minor**: worth fixing in this change if quick (an unused parameter or condition, a missing
   description, a cfn-lint informational result the project does not require)
 - **Nit**: optional polish
+- Graded by their catalogue rule, not by the bullets above: an open `Principal` in a trust or resource
+  policy (IAC-SEC-11), a public access path (IAC-SEC-20 to IAC-SEC-22, IAC-SEC-40), a secret as a
+  parameter default, a literal or an output (IAC-SEC-60, IAC-SEC-61, IAC-SEC-65), an IAM action or
+  resource wildcard (IAC-SEC-01), a stateful resource without both `DeletionPolicy` and
+  `UpdateReplacePolicy` (IAC-SEC-34: `UpdateReplacePolicy` defaults to `Delete`, and so does
+  `DeletionPolicy` except on RDS clusters and RDS instances outside a cluster, where it defaults to
+  `Snapshot`), deletion protection (IAC-SEC-35)
 - A finding attributed to the base keeps its class under *Pre-existing* (SKILL.md step 4); it is outside
   the recommendation, and a pre-existing Blocker carries an escalation note
 

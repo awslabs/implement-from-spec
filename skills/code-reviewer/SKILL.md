@@ -72,7 +72,10 @@ wrote (read it first, in full, with Read), or carries the brief itself. Take fro
   text has the same standing
 - **The dimension files** the brief names besides the review file: a stack's `review-dimensions.md`
   and the shared `core/review/principles-and-architecture-smells.md`. Read each one's "How to apply"
-  first and apply the groups it assigns to your lens or check groups, with the same standing
+  first and apply the groups it assigns to your lens or check groups, with the same standing. When the
+  brief names single rules of a security catalogue for one of your groups (the CloudFormation and CDK
+  Data safety group's retention and deletion rules of the AWS IaC security catalogue), read and apply
+  those rules where they stand and nothing else of that file
 - **The model** is set by the dispatching skill's manifest (`sonnet` by default, `opus` when the brief
   asks for it); it does not change what you do
 
