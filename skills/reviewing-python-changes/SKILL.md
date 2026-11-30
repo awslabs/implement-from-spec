@@ -340,7 +340,7 @@ promises it, with nothing of yours still running: the report is the review's las
    `External review:` status line into the report unquoted, character for character: 0 with a review, triage it; 0 with
    "off (configuration)", continue with the lenses alone; 69 or 1, not run or failed, continue; 70, or a
    line ending "required by policy", continue but the report's status is "verification incomplete";
-   64, read stderr, fix the arguments (or split by `--files` when the prompt was too large) and dispatch
+   64, read stderr, fix the arguments (or split by `--files`, a path that starts with `-` written `./<path>`, when the prompt was too large) and dispatch
    once more (run the preparation once more when it ran the stage). Output without an `External review:`
    line (a traceback, `EXIT: unknown` without one, or a completed runner reply with no `EXIT:` block: it is final, never wait for it) is a failed stage, reported as
    `External review: failed (no status line; exit <code>: <last stderr line>)`; apart from that form,
@@ -380,7 +380,10 @@ promises it, with nothing of yours still running: the report is the review's las
    no advisory data, name it under *Verification* as not checked
 6. **Covered by gate**: a finding the quality gate demonstrably settles (same snapshot, red when the gate reports that very violation or green when it proves its absence, the exact
    file and rule) gets that disposition with the command. A semantic type hole behind `Any`, a
-   suppression, or a file the gate's configuration excludes stays a finding
+   suppression, or a file the gate's configuration excludes stays a finding. A red quality gate is never a
+   finding of its own: it stands on the `Quality gate:` line and makes the recommendation Blocked by
+   itself; each violation it reports that a reviewer also reported is covered by gate, not a Blocker. Only
+   the dependency audit's, Checkov's and the Guard baseline's entries become findings
 7. Verify claims about Python, pydantic, boto3, Powertools, Strands or AWS behaviour in their docs before
    accepting them; GPT's knowledge is dated. With no documentation reachable, the finding stays `unsure`
    or goes under *Needs runtime verification*; it is never settled with code written for the review. A
@@ -585,8 +588,9 @@ raised, a test they asked for) is round k+1's fix, reviewed the same way; after 
    `implement-from-spec:running-external-review` with the Skill tool, then run this command:" and the
    command of the `Runner:` line's brief with `--files <the delta's paths>` in place of its change
    argument (`--base`, `--range` or `--diff-file`), keeping its `--policy-dir` and `--snapshot-id`
-   (`<NEW>`'s full id: with `--files` the script refuses a policy directory without its id), on one line;
-   on any other line, `<NEW>/external.txt` is the round's result
+   (`<NEW>`'s full id: with `--files` the script refuses a policy directory without its id), on one line,
+   each delta path that starts with `-` written as `./<path>`, so the script never reads a file name as
+   an option; on any other line, `<NEW>/external.txt` is the round's result
 3. The prompt points each reviewer at the earlier findings and their F-numbers. Each is reported
    `closed` (evidence), `open` or `regressed`; an open finding keeps its number and is not reported
    again as new. For every fixed pattern the reviewer searches the repository for sibling instances.

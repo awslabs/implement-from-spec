@@ -407,7 +407,7 @@ access key for a workload that runs on AWS, and for console users in a workload 
 third-party integration needs where the specification is silent. The secret's flow is owned elsewhere, citing this rule:
 plaintext in state IAC-SEC-64, an output IAC-SEC-65, readable service configuration IAC-SEC-63 **Applies when:** Hazard.
 The change creates an IAM user, access key or login profile, or reads a key's secret **Not a finding:** a user the
-specification requires for a system without federation (SES SMTP, a legacy partner) with the secret in Secrets Manager
+specification requires for a system without federation (SES SMTP, a legacy third-party system) with the secret in Secrets Manager
 and a stated rotation; the `pgp_key`-encrypted value in state (judge where its decrypted value flows); placeholder
 fixtures **Maps to:** CWE-798; CWE-522; SEC02-BP02 **Source:**
 https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html. Also:

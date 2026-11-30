@@ -808,7 +808,10 @@ finding cites and look for counter-evidence (a guard, a caller that never passes
   red when the gate reports that very violation or green when it proves its absence, for the exact file
   and rule; a red gate still makes the recommendation Blocked); the disposition names the command.
   What the gate cannot see (a semantic type hole behind `Any`, a suppression, a file the gate's
-  configuration excludes) stays a finding
+  configuration excludes) stays a finding. A red quality gate is never a finding of its own: it stands on
+  the report's gate line and makes the recommendation Blocked by itself; each violation it reports that a
+  reviewer also reported is covered by gate, not a Blocker. Only the dependency audit's, Checkov's and the
+  Guard baseline's entries become findings
 - **Dependency audit** (Java and Python): every occurrence the audit's report lists becomes a finding
   with the source `dependency audit`, the class the report gives and the stack's rule (JAVA-DEP-01,
   PY-DEP-01), under Safety/security or, when the report

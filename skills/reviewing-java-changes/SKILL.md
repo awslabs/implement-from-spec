@@ -377,7 +377,7 @@ promises it, with nothing of yours still running: the report is the review's las
    policy requires the stage, so record the line and the review's status (and the implementing skill's
    report Status) becomes "verification incomplete". Exit 1 otherwise: the reviewer failed or its answer
    was not a valid review; record the line and continue. Exit 64: a usage error; read stderr, fix the
-   arguments (or split by `--files` when the prompt was too large) and dispatch once more (run the
+   arguments (or split by `--files`, a path that starts with `-` written `./<path>`, when the prompt was too large) and dispatch once more (run the
    preparation once more when it ran the stage). Output without an `External review:` line (a
    traceback, `EXIT: unknown` without one, or a completed runner reply with no `EXIT:` block: it is final, never
    wait for it) is a failed stage, reported as
@@ -421,7 +421,10 @@ promises it, with nothing of yours still running: the report is the review's las
    no advisory data, name it under *Verification* as not checked
 6. **Covered by gate.** A finding the build demonstrably settles (same snapshot, red when the gate reports that very violation or green when it proves its absence, the exact file and
    rule: javac, Checkstyle, SpotBugs, PMD, Error Prone, Spotless) gets that disposition with the command;
-   a suppression or a file the build's configuration excludes stays a finding
+   a suppression or a file the build's configuration excludes stays a finding. A red quality gate is never
+   a finding of its own: it stands on the `Quality gate:` line and makes the recommendation Blocked by
+   itself; each violation it reports that a reviewer also reported is covered by gate, not a Blocker. Only
+   the dependency audit's, Checkov's and the Guard baseline's entries become findings
 7. **Check library claims.** Verify any claim about Java, Spring, the AWS SDK or AWS behaviour in the
    documentation (the `aws-documentation` MCP for AWS) before accepting it, a security finding marked
    "verify against the docs" above all: a reviewer can open no page, and the external model's knowledge
@@ -638,8 +641,9 @@ raised, a test they asked for) is round k+1's fix, reviewed the same way; after 
    with the Skill tool, then run this command:" and the command of the `Runner:` line's brief with
    `--files <the delta's paths>` in place of its change argument (`--base`, `--range` or `--diff-file`),
    keeping its `--policy-dir` and `--snapshot-id` (`<NEW>`'s full id: with `--files` the script refuses
-   a policy directory without its id), on one line; on any other line, `<NEW>/external.txt` is the round's
-   result
+   a policy directory without its id), on one line, each delta path that starts with `-` written as
+   `./<path>`, so the script never reads a file name as an option; on any other line,
+   `<NEW>/external.txt` is the round's result
 3. The prompt points each reviewer at the earlier findings and their F-numbers. Each is reported
    `closed` (evidence), `open` or `regressed`; an open finding keeps its number and is not reported
    again as new. For every fixed pattern the reviewer searches the repository for sibling instances.

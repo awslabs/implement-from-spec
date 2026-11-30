@@ -242,7 +242,8 @@ reviewer left a group `unsure`. A missing check never blocks the run by itself. 
   on it): run `/implement-from-spec:setup cdk` and approve the Checkov line. Its recipes come from
   [`core/deps/dependencies.json`](../../core/deps/dependencies.json): `uv tool install --python
   ">=3.10,<3.14" "checkov>=3.3.19,<3.5"`, or `pipx install "checkov>=3.3.19,<3.5"` on a Python 3.10 to
-  3.13. Then review again
+  3.13. The range is a tested compatibility window, not a pin: the gate checks the installed version on
+  every run and refuses one outside it; `checkov --version` shows which release you have. Then review again
 - `cfn-guard` missing, or outside the baseline's range `>=3.1.0,<4`: run `/implement-from-spec:setup cdk`
   and name cfn-guard when it asks what to install (optional for the cdk stack: setup lists it with its
   recipe, and installs it only when you name it)

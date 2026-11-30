@@ -681,20 +681,20 @@ def external_args(manifest: dict, runner: dict, directory: str, diff_copy) -> li
     policy bound to this snapshot by its full id (--snapshot-id), which a fix round keeps when it puts
     --files <the delta's paths> in place of the change argument."""
     mode, source = manifest["mode"], manifest["source"]
-    args = ["--repo", manifest["repo"], "--focus", runner["focus"], "--policy-dir", os.path.join(directory, "policy"),
-            "--snapshot-id", manifest["id"]]
+    # A path starting with "-" goes as ./<path> (confine() there drops the ./): bare, --external-review=command would be parsed as that option.
+    def path(rel: str) -> str:
+        return f"./{rel}" if rel.startswith("-") else rel
+    args = ["--repo", manifest["repo"], "--focus", runner["focus"], "--policy-dir", os.path.join(directory, "policy"), "--snapshot-id", manifest["id"]]
     if mode == "range":
         args += ["--range", f"{manifest['base']}..{source['to_commit']}"]
     elif mode == "files":
-        args += ["--files", *source["files"]]
+        args += ["--files", *map(path, source["files"])]
     elif mode == "diff-file":
         args += ["--diff-file", diff_copy]
     else:
         args += ["--base", manifest["base"]]
-    if manifest["plan"]:
-        args += ["--plan", manifest["plan"]["path"]]
-    if manifest["context"]:
-        args += ["--context", *[c["path"] for c in manifest["context"]]]
+    args += ["--plan", path(manifest["plan"]["path"])] if manifest["plan"] else []
+    args += ["--context", *[path(c["path"]) for c in manifest["context"]]] if manifest["context"] else []
     return args
 
 

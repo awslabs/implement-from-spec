@@ -252,7 +252,8 @@ itself. To complete it:
   on it): run `/implement-from-spec:setup cloudformation` and approve the Checkov line. Its recipes come
   from [`core/deps/dependencies.json`](../../core/deps/dependencies.json): `uv tool install --python
   ">=3.10,<3.14" "checkov>=3.3.19,<3.5"`, or `pipx install "checkov>=3.3.19,<3.5"` on a Python 3.10 to
-  3.13. Then review again
+  3.13. The range is a tested compatibility window, not a pin: the gate checks the installed version on
+  every run and refuses one outside it; `checkov --version` shows which release you have. Then review again
 - cfn-guard missing, or outside the baseline's range `>=3.1.0,<4`: the same setup run installs it
 - A line that reads `disabled by IFS_IAC_SCAN_CHECKOV=off` or `IFS_IAC_SCAN_CFN_GUARD=off`: unset the
   variable

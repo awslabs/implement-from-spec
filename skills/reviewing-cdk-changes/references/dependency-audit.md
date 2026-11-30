@@ -88,9 +88,14 @@ replaced by another tool, an installer or a web lookup.
 
 Every entry of the four blocks the shared section 2 names is one finding, with this CDK form: group 6
 (CDK mechanics, which owns the app's dependencies), check PY-DEP-01 for a PyPI entry and JAVA-DEP-01 for
-a Maven or Gradle one, source `dependency audit`, the class the report gives:
+a Maven or Gradle one, source `dependency audit`, the class the report gives. It goes under the report
+template's heading for that class (SKILL.md, section 5 Report), in that heading's form: a Blocker or Major
+carries no severity tag, the heading gives it, and *Pre-existing* and *Minor and Nit* add theirs:
 
-    F<n> [<class>] <file>:<line> - 6 CDK mechanics (PY-DEP-01) - <name>==<version> matches <advisory ids> (<item ID or none>). Why: ... Evidence: <the declaring line; the report line>. Fix: <the reported fix | the question>
+    F<n> <file>:<line> - 6 CDK mechanics (PY-DEP-01) - <name>==<version> matches <advisory ids> (<item ID or none>). Why: ... Evidence: <the declaring line; the report line>. Fix: <the reported fix | the question> Source: dependency audit.
+
+A dependency finding carries a dependency rule id, PY-DEP-nn for Python and JAVA-DEP-nn for Java, never
+an IAC-SEC id: the IaC catalogue's rules are for the stacks the app defines, not for its own packages.
 
 The class is the script's and is not re-graded, a build-time library included: `aws-cdk-lib`,
 `constructs`, cdk-nag and the test tools run at synthesis on the machines that synthesise and deploy,

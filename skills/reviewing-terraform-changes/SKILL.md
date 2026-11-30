@@ -414,7 +414,7 @@ promises it, with nothing of yours still running: the report is the review's las
    (configuration)": continue with the Claude stage alone. Exit 69, or 1 without "required by policy":
    not run or failed; record the line and continue. Exit 70, or a line ending "required by policy":
    continue, but the report's status is "verification incomplete". Exit 64: read stderr, fix the
-   arguments (or split by `--files` when the prompt was too large) and dispatch once more (run the
+   arguments (or split by `--files`, a path that starts with `-` written `./<path>`, when the prompt was too large) and dispatch once more (run the
    preparation once more when it ran the stage). Output without an `External review:` line (a
    traceback, `EXIT: unknown` without one, or a completed runner reply with no `EXIT:` block: it is final, never
    wait for it) is a failed stage, reported as
@@ -462,7 +462,10 @@ promises it, with nothing of yours still running: the report is the review's las
    command. Anything the gate cannot see (a provider argument validate accepts but the API rejects, an IAM
    action name, a root validate did not cover, a semantic default) stays a finding. A Checkov or
    dependency audit entry is never *covered by gate*: the gate is where it comes from, and a Checkov pass
-   never settles a reviewer's security finding
+   never settles a reviewer's security finding. A red quality gate is never a finding of its own: it stands
+   on the `Read-only checks:` line and makes the recommendation Blocked by itself; each violation it
+   reports that a reviewer also reported is covered by gate, not a Blocker. Only the dependency audit's,
+   Checkov's and, on a CloudFormation or CDK hand-off, the Guard baseline's entries become findings
 7. **Check provider and IAM claims.** Verify resource arguments, forced-replacement behaviour and IAM
    action names in the documentation (the terraform MCP server or the Terraform Registry page; the
    `aws-documentation` MCP for IAM actions and service behaviour) before accepting them; the external
@@ -669,7 +672,8 @@ it is not made (item 5). Each round:
    brief:" and gives the command of `<new DIR>/briefs/external-review.md` on one line, with
    `--files <delta paths>` in place of its change arguments, keeping the new `--policy-dir` and the
    `--snapshot-id` beside it (the new snapshot's full id: with `--files` the script refuses a policy
-   directory without its id); otherwise `<new DIR>/external.txt` is the round's result
+   directory without its id); each delta path that starts with `-` is written as `./<path>`, so the
+   script never reads a file name as an option; otherwise `<new DIR>/external.txt` is the round's result
 3. Merge as in step 4 on the new snapshot; an open finding keeps its number and is not reported again
    as new, and new findings take the next F-numbers. Save the round's findings with
    `save-findings <new DIR>`: every earlier F-number with its status, then the round's new findings.
