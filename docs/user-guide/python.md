@@ -201,6 +201,27 @@ trigger not met>)`, `unsure (<the missing context>)` or `needs runtime verificat
 group left `unsure` or needing runtime verification, or a `Groups:` line that leaves a group out, makes
 verification incomplete.
 
+**Infrastructure files in the change.** When the change also holds Terraform files, CloudFormation
+templates (a SAM template beside a Lambda function, for example) or CDK construct code, the review hands
+them to an IaC security reviewer (`reviewing-terraform-security` for Terraform, `iac-security-reviewer`
+for templates and CDK code), which works from the shared IaC catalogue, and registers the IaC reviews'
+gates as required gates of this review: the Checkov gate (`Checkov scan: pending`) for any of the three,
+and the Guard security baseline (`Guard security baseline: pending`) for templates or CDK code. They run
+after the dependency audit as in the IaC reviews ([terraform.md](terraform.md#security-checks),
+[cloudformation.md](cloudformation.md#security-checks), [cdk.md](cdk.md#security-checks)): one Checkov
+scan names every stack the hand-off covers (`--stack terraform,cloudformation`, for example), its entries
+are triaged under the catalogue's rules, and a red gate blocks the review until the code is fixed or you
+accept the entry. A hand-off gate that does not run, or covers the change in part, leaves verification
+incomplete: the review never reads complete without the scanners' results. This review synthesises
+nothing, so CDK code without a cloud assembly reads `not run (no synthesised assembly: ...)`. Checkov and
+cfn-guard come from `/implement-from-spec:setup terraform`, `cloudformation` or `cdk`. Terraform files
+handed off this way are not run through the Terraform declaration audit (IAC-DEP-01 to IAC-DEP-10,
+[terraform.md](terraform.md#security-checks)): the security reviewer still applies IAC-SEC-80
+(static credentials in provider blocks) and IAC-SEC-81 (unpinned module and provider sources, lock
+files) to them, and a Terraform review of those files runs the audit. A hand-off whose paths no scanner
+can read (a template dict inside a `.py` file, a CI workflow, a Packer file, documentation) dispatches
+the security reviewer alone: no Checkov or Guard gate is registered for it.
+
 Ask to "skip security" and the security reviewer is not dispatched: the report names the dimension as
 skipped at your request and verification is incomplete, because no other reviewer covers it. The
 dependency audit still runs.
@@ -289,7 +310,11 @@ whole audit (`--total-timeout`), the wait for another refresh's lock and the dow
      and Gradle. Python lock, pin or declaration files, or Python sources with no dependency file, make
      the PyPI audit run; a `pom.xml` or Gradle
      build makes the Maven audit run; a directory holding both is audited for both, each with its own
-     data, and coverage is complete only when both are. When the project uses one of them only, name it
+     data, and coverage is complete only when both are. Terraform configuration files select the
+     Terraform audit instead only when the project has no Java and no Python input at all (no Maven or
+     Gradle build file, no Python lock, pin or declaration file and no Python source), so a Python or
+     Java review of a repository that also holds infrastructure reads as it always has. When the project
+     uses one of Maven or PyPI only, name it
      in the conversation: the skill passes `--ecosystem pypi` (or `maven`), and that ecosystem is audited
      alone
 2. **Matching** against a local copy of the OSV PyPI export (below), with PEP 440's version ordering,
@@ -491,9 +516,9 @@ Four categories stop the PyPI audit as not run, with no partial result:
   formatter settings is audited as a Java one only
 - `no Python dependency file`, with `--ecosystem pypi` only: no Python lock, pin or dependency declaration
   file in `<dir>`: name the directory that holds one with --project-dir. Without the flag, a directory
-  with neither Java build files nor Python sources is `no build file`: no pom.xml, no Gradle build and no
-  Python lock, pin or dependency declaration file in `<dir>`: name the directory that holds one with
-  --project-dir. A dependency file in a subdirectory (a `tools/requirements.txt`, say) is audited as a
+  with neither Java build files nor Python sources is `no build file`: no pom.xml, no Gradle build, no
+  Python lock, pin or dependency declaration file and no Terraform file in `<dir>`: name the directory
+  that holds one with --project-dir. A dependency file in a subdirectory (a `tools/requirements.txt`, say) is audited as a
   module of the project; one outside the directory `--project-dir` names is not that project's
 - `too many Python dependency files`: more than 200 lock, pin and declaration files or 64 MiB in all, at
   `<file>`: audit a smaller project directory with --project-dir. The files read to decide whether the

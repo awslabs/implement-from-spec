@@ -53,6 +53,29 @@
       }
     },
     {
+      "id": "cdk-advisory-data-import",
+      "decision": "ask",
+      "match": {"args_regex": "(^|\\s)(\\S*/)?(?i:dependency-audit\\.py)\\s+refresh\\s(.*\\s)?--f(r(o(m)?)?)?(=|\\s|$)"},
+      "why": "A CDK app's own Python or Java dependencies are checked at plan time and audited at review time by the plugin's dependency audit, as in the Python and Java skills, so this skill carries the same question its rules file would otherwise lack when it is registered alone. An import publishes whatever copy it is given, so a dataset built on purpose to the minimum size, without the advisories a project matches, makes a vulnerable app read as clean; the download comes from one fixed HTTPS address, whose content the session cannot choose. The plan's dependency check and a plain refresh write only the advisory cache outside the project and need no rule. The rule names no program, so it matches the plugin's script under any interpreter, its file name in any letter case (a volume that ignores case runs it all the same), --from in every abbreviation the script's argument parser accepts, and either ecosystem, since a CDK app is a Python or a Java one and --ecosystem may stand before or after it.",
+      "message": "this imports a local copy of the advisory data into the dependency audit's cache, and every later check and audit of that ecosystem, a CDK app's included, matches against that copy until a later refresh replaces it, for up to seven days. Approve only if you supplied this copy of the OSV export yourself (the PyPI export when the last --ecosystem names pypi, the Maven export otherwise, as the command reads only its last --ecosystem); a plain refresh downloads it from OSV instead.",
+      "examples": {
+        "match": ["python3 -I \"${CLAUDE_PLUGIN_ROOT}/core/scripts/dependency-audit.py\" refresh --ecosystem pypi --from ~/Downloads/PyPI-all.zip",
+                  "python3 -I \"${CLAUDE_PLUGIN_ROOT}/core/scripts/dependency-audit.py\" refresh --from ~/osv-maven-export/",
+                  "python3 -I \"${CLAUDE_PLUGIN_ROOT}/core/scripts/dependency-audit.py\" refresh --from=/srv/osv/pypi --eco=pypi",
+                  "python3.13 \"${CLAUDE_PLUGIN_ROOT}/core/scripts/dependency-audit.py\" refresh --ecosystem maven --fr \"/Volumes/Transfer disk/all.zip\"",
+                  "env python3.12 core/scripts/dependency-audit.py refresh --from all.zip",
+                  "python3 -I Core/Scripts/Dependency-Audit.py refresh --fro all.zip"],
+        "no_match": ["python3 -I \"${CLAUDE_PLUGIN_ROOT}/core/scripts/dependency-audit.py\" refresh --ecosystem pypi",
+                     "python3 -I \"${CLAUDE_PLUGIN_ROOT}/core/scripts/dependency-audit.py\" refresh",
+                     "python3 -I \"${CLAUDE_PLUGIN_ROOT}/core/scripts/dependency-audit.py\" check pypi:aws-cdk-lib==2.200.0 pypi:constructs==10.4.2",
+                     "python3 -I \"${CLAUDE_PLUGIN_ROOT}/core/scripts/dependency-audit.py\" check software.amazon.awscdk:aws-cdk-lib:2.200.0",
+                     "python3 -I \"${CLAUDE_PLUGIN_ROOT}/core/scripts/dependency-audit.py\" register --snapshot ~/.local/state/implement-from-spec/review-snapshots/0f3c9a",
+                     "python3 -I \"${CLAUDE_PLUGIN_ROOT}/core/scripts/dependency-audit.py\" audit --snapshot ~/.local/state/implement-from-spec/review-snapshots/0f3c9a --accept GHSA-aaaa-bbbb-cccc",
+                     ".venv/bin/python tools/sync.py refresh --from upstream",
+                     "grep -n \"refresh --from\" core/scripts/dependency-audit.py"]
+      }
+    },
+    {
       "id": "cdk-aws-cli-read-only",
       "decision": "ask",
       "match": {"programs": ["aws"], "aws_mutating": true,

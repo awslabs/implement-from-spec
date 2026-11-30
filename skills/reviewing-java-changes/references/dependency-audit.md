@@ -19,7 +19,10 @@ scripts; the authoritative one is the report the latest `dependency-audit` resul
 command (`(report gates/dependency-audit-<n>.txt)`, shown by `review-snapshot.py gates <DIR>`), never
 simply the highest `<n>`: an attempt that stopped before recording leaves a report no result names, and
 the gate then stays pending. A fail found in a partial inventory also records `dependency-audit-coverage`
-as not run, so verification stays incomplete.
+as not run, so verification stays incomplete. The gate registers for `--ecosystem maven,pypi`, the
+ecosystems this review's project can be audited in; this changes nothing for a repository with no
+infrastructure, since Terraform is never selected for this review, and the category exists only in case
+neither is audited (`not run (registered ecosystem not audited: ...)`).
 
 After the status line and its `Data:`, `Resolution:` and `Inventory:` lines come five blocks, each headed
 `<name> (<count>):` with one `- ` line per entry or `- none`. The `Resolution:` line opens with the

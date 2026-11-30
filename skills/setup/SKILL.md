@@ -1,6 +1,6 @@
 ---
 name: setup
-description: Checks and installs the command-line tools the implement-from-spec skills need (terraform, the AWS CLI, the CDK CLI and Node.js, cfn-lint and cfn-guard, a JDK with Maven or Gradle, pipx or uv, and the optional external reviewer's tools when the user enables it) for the stacks the user picks. Shows every gap with the exact install commands, sources and integrity checks, installs only the tools the user approves, never runs an administrator command itself, and re-checks afterwards. Run it as /implement-from-spec:setup, optionally with stack names such as terraform or cdk.
+description: Checks and installs the command-line tools the implement-from-spec skills need (terraform, the AWS CLI, the CDK CLI and Node.js, cfn-lint and cfn-guard, Checkov for a complete IaC security verification, a JDK with Maven or Gradle, pipx or uv, and the optional external reviewer's tools when the user enables it) for the stacks the user picks. Shows every gap with the exact install commands, sources and integrity checks, installs only the tools the user approves, never runs an administrator command itself, and re-checks afterwards. Run it as /implement-from-spec:setup, optionally with stack names such as terraform or cdk.
 argument-hint: "[terraform|cdk|cloudformation|java|python|external-review|all]"
 disable-model-invocation: true
 compatibility: Claude Code on macOS, Linux or WSL2. bash, and python3 3.9 or later (the bootstrap reports how to get it when it is missing).
@@ -59,10 +59,12 @@ writes only its result summary, `doctor-last.json` in that directory, for the se
   (it names the command for this platform) and stop. Nothing else can run until python3 exists
 - Native Windows: the doctor prints WSL2 guidance and exits 69. Show it and stop
 - Otherwise read the JSON: `dependencies[]` has each tool's `status` (`ok`, `missing`, `too-old`,
-  `unusable`, `project-local`, `unknown-version`), `level` (`required`, `alternative`, `optional`,
-  `conditional`), the version and minimum, `warnings` (a working tool below its recommended version,
-  listed again in `summary.below_recommended`), and for every gap an `offer` with the recipe, its label
-  (`official` or `community`), whether it needs admin, the source URL and the exact commands
+  `unsupported` (at or above the tool's `maximum_exclusive`), `unusable`, `project-local`,
+  `unknown-version`), `level` (`required`, `alternative`, `optional`, `conditional`), the version, the
+  minimum and the exclusive maximum when the tool has one, `warnings` (a working tool below its
+  recommended version, listed again in `summary.below_recommended`), and for every gap an `offer` with
+  the recipe, its label (`official` or `community`), whether it needs admin, the source URL and the
+  exact commands
 
 ## 3. Show the gaps
 
@@ -70,7 +72,8 @@ Present the result as a short list, required gaps first. For each gap give the t
 needs it, and the offered commands verbatim, marking the ones that need administrator rights and any
 `community` channel. Also name:
 
-- tools that are too old or not working: setup leaves them alone; say how to upgrade them through
+- tools that are too old, unsupported or not working: setup leaves them alone; say how to upgrade
+  them, or for an unsupported one how to install a release of the range the doctor names, through
   the channel that installed them
 - warnings: a tool below its recommended version works but with a weaker guarantee (Claude Code below
   2.1.295 runs the gate's guard hooks without blocking when `python3` cannot run); show the warning
@@ -79,6 +82,16 @@ needs it, and the offered commands verbatim, marking the ones that need administ
   dependency is added only through an approved plan in an implementing skill, never by setup
 - blocked tools (no viable recipe here, for example Homebrew missing on macOS) with the doctor's reason
 - `dirs_not_on_path`: directories setup installs into that the shell's PATH does not include yet
+- Checkov, for the terraform, cloudformation and cdk stacks: listed as `optional` because a missing
+  Checkov never blocks a review, but recommended. Say what it buys in one line: the reviews' Checkov
+  gate accepts Checkov `>=3.3.19,<3.5` only, and without it (missing, too old, or 3.5 or later, which
+  the doctor reports as `unsupported`) every Terraform, CloudFormation and CDK review reports its
+  security verification as incomplete. Its recipes install a release of that range and
+  need a Python 3.10 to 3.13 (the uv recipe asks uv for one and uv downloads a managed CPython when
+  the system has none)
+- cfn-guard, for the cdk stack: `optional` there (required for cloudformation). Without it the CDK
+  review's Guard security baseline on the synthesised templates does not run, and its security
+  verification is incomplete
 
 If nothing required or optional is missing, say so and go to step 6.
 
@@ -119,6 +132,8 @@ Run the step 2 command again and report, in a few lines:
 
 - what was installed (with versions), what was handed off to the user, what failed or was refused
 - the required tools still missing per stack, and which skills that blocks
+- for terraform, cloudformation and cdk: whether a Checkov of `>=3.3.19,<3.5` is present; when it is
+  not, that the stack's security verification stays incomplete until it is
 - PATH directories to add (setup never edits shell profiles)
 - where the journal and the ownership record are: `journal.jsonl` and `owned.json` in the state directory.
   `install.py --uninstall [tool ...]` removes only what setup installed in user scope, with the same

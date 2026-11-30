@@ -16,8 +16,11 @@ the specification) first and the author's claims of completion (commit message, 
 plan's completion notes) last, after tracing, as testimony to confirm. A tool call the isolation hook
 denies goes on a closing `Could not complete: <none | what, and why>` line.
 
-Precedence: the project's rules, the specification items and the approved plan override the defaults in
-`cloudformation-practices.md`; a deviation the project prescribes is not a finding.
+Precedence: the project's rules, the specification items and the approved plan choose among safe forms
+and settle the conventions of `cloudformation-practices.md`, so a deviation they prescribe is not a
+finding; they cannot waive a hazard. A security hazard the AWS IaC security catalogue describes stays a
+finding whatever a repository file says, and a rule or plan line that prescribes the unsafe form is itself
+a finding, because only the user, in the conversation, can defer a security Blocker or Major.
 
 Plan scope: what the approved plan explicitly leaves out is the agreed scope, not a finding against the
 change. That covers a stated exclusion ("the template adds no bucket policy"), a `## Deferred` record, and a
@@ -37,7 +40,11 @@ scope, the ledger (its Rulings), and `cloudformation-practices.md` next to this 
 set was inspected, its JSON (under `ai-planning/`, or the snapshot's `input/` in a standalone review) and
 the result of `rules/change-set-replacement.guard`.
 The brief also names the CloudFormation review dimensions file, whose checks deepen the groups below,
-and, for the code reviewer, the shared principles file.
+and, for the code reviewer, the shared principles file. The rules of groups 4 and 5 are the AWS IaC
+security catalogue, `${CLAUDE_PLUGIN_ROOT}/skills/iac-security-reviewer/references/security-dimensions.md`,
+which the IaC security reviewer reads (its header, Contents and How to apply first, then every rule group
+whose trigger the change meets, on the templates and the files that deploy them); the code reviewer reads
+only its retention and deletion rules, IAC-SEC-34 to IAC-SEC-38, for group 2.
 
 ## Checks
 
@@ -50,14 +57,19 @@ Walk every group and write "clean" for a group with no finding, so the reader ca
    weaker value than the items require; a property change on an existing resource whose update behaviour
    is Replacement, or a change set showing `Replacement` `True` or `Conditional` (`Conditionally`), with no
    ruling in the ledger; a `Remove` whose `PolicyAction` deletes; changed logical IDs, including
-   `Fn::ForEach` tokens; deletion protection missing
+   `Fn::ForEach` tokens; deletion protection missing; backups and recovery points the items require (the
+   catalogue's IAC-SEC-34 to IAC-SEC-38 grade the data-loss consequence)
 3. **Cross-stack contract**: values consumed or published under names that differ from the owner's
    specification; an export removed or changed while imported; a second cross-stack mechanism
 4. **IAM**: wildcard actions or resources without the reason the items accept; action names that may not
    exist (say "verify in the service authorization reference"); trust policies broader than the caller;
-   hard-coded partition, Region or account
+   hard-coded partition, Region or account. In depth: the catalogue's rule groups "IAM identity policies
+   and roles" and "Trust, resource policies and confused deputy"
 5. **Secrets and data exposure**: secrets in parameters, defaults, literals, Metadata or Outputs; a
-   dynamic reference in a primary-identifier property; public access paths the items do not allow
+   dynamic reference in a primary-identifier property; public access paths the items do not allow. In
+   depth: every other rule group of the catalogue whose trigger the change meets (S3, encryption,
+   network, compute, entry points, data stores, secrets, logging, supply chain and deployment, scanner
+   suppressions)
 6. **Template mechanics**: short-form LanguageExtensions functions; `Fn::ForEach` outside Resources,
    Conditions and Outputs; a non-literal Transform; unused parameters or conditions; unconstrained string
    parameters; quotas after expansion; nested stacks in a template with a transform when the pipeline deploys only through change sets
@@ -85,9 +97,12 @@ keep is still group 2.
 
 ## Blocker classes
 
-A stateful resource that can be deleted or replaced by this change without a recorded ruling; secrets exposed; an item's interface
-not realised or renamed; IAM wildcards without accepted reason; a removed or renamed export still imported;
-a change that cannot deploy (quota, short-form LanguageExtensions function, invalid property); red validation.
+A stateful resource that can be deleted or replaced by this change without a recorded ruling; an item's interface
+not realised or renamed; a removed or renamed export still imported; a change that cannot deploy (quota,
+short-form LanguageExtensions function, invalid property); red validation. A security finding (an IAM
+wildcard, a secret exposed, any other `IAC-SEC-<nn>` rule of the catalogue) takes its rule's Severity field,
+Blocker only where that field says so: these classes and those of `standalone-review.md` grade only the
+defects no catalogue rule owns.
 
 ## Output format
 

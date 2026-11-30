@@ -1,0 +1,1065 @@
+# security-baseline.guard: a small mechanical security baseline for CloudFormation and CDK synth output.
+#
+# Purpose: catch six well-defined hazards of the shared AWS IaC security catalogue
+# (skills/iac-security-reviewer/references/security-dimensions.md) without a third-party scanner. It is a
+# safety net under the security reviewer, not a replacement: broad IAM analysis, trust and resource
+# policies, secret heuristics beyond a short list of secret-bearing properties, and everything a catalogue
+# rule makes conditional stay with the reviewer.
+# Every rule message starts with the catalogue id it reports under, and the catalogue rule decides the
+# severity and what is not a finding.
+#
+# Input: one CloudFormation template, JSON or YAML, or one template from a CDK cloud assembly (cdk.out,
+# nested assemblies included, one template per run). Write intrinsic functions in their expanded form
+# (Fn::If, Ref): "Guard doesn't support the short forms of intrinsic functions"
+# (https://docs.aws.amazon.com/cfn-guard/latest/ug/troubleshooting.html). CDK synth output is JSON in the
+# expanded form.
+#
+# Outcomes. Guard reports PASS, FAIL or SKIP per rule and has no unknown state; a FAIL of a rule named
+# *_UNRESOLVED is the unknown outcome. Rule names:
+#   <NAME>             FAIL: a finding under the catalogue id in the message
+#   <NAME>_UNRESOLVED  FAIL: a value the rule decides on is an intrinsic function, inherited from a source
+#                      the template does not show, or produced by a transform, so Guard cannot judge it.
+#                      Unknown is never a pass: the reviewer judges the resource and the run reports the
+#                      baseline as incomplete for it
+#   SKIP               the template has no resource (for SECURITY_GROUP_INGRESS_FROM_ANYWHERE: no ingress
+#                      entry from anywhere) the rule selects
+# A value check is written so that an intrinsic in that position never satisfies it by accident: Guard's
+# own guide shows a `when ... is_string` guard silently skipping a property given by `Ref`
+# (https://docs.aws.amazon.com/cfn-guard/latest/ug/writing-rules.html, "when blocks"). Here an intrinsic
+# scalar (a map in a scalar position, `is_struct`) is excused from the <NAME> rule only because its
+# *_UNRESOLVED twin fails on it. A property object replaced by `Fn::If` is detected by name
+# (`'Fn::If' exists`, the pattern of query-and-filtering.html, "Separating collections based on their
+# contained types"); any other intrinsic in an object position reads as missing properties, which fails
+# the <NAME> rule: fail-closed, never a pass.
+#
+# Waivers: none. This file has no allowlist and reads no exception from the repository (tags, Metadata,
+# comments). A finding is deferred only by the user in the conversation (core/contract.md section 9).
+#
+# Rules (resource forms, and the outcome for a missing value and for an intrinsic):
+#   S3_PUBLIC_ACCESS_BLOCK_ALL_TRUE, IAC-SEC-20: a declared PublicAccessBlockConfiguration with any of
+#       BlockPublicAcls, BlockPublicPolicy, IgnorePublicAcls, RestrictPublicBuckets false or missing (no
+#       default is documented; the flag is not set). true and the string "true" pass. A bucket without the
+#       configuration is not checked: new buckets block public access by default, so declaring it is
+#       optional hardening the reviewer weighs, not a gate failure. Intrinsic: _UNRESOLVED
+#   SECURITY_GROUP_INGRESS_FROM_ANYWHERE, IAC-SEC-40: inline AWS::EC2::SecurityGroup SecurityGroupIngress
+#       entries and standalone AWS::EC2::SecurityGroupIngress resources whose source is any /0 or /1 range
+#       (CidrIp 0.0.0.0/0, CidrIpv6 ::/0, or either half of them: 0.0.0.0/1 and 128.0.0.0/1 together are
+#       every IPv4 address) and that allow either every port (IpProtocol -1, or any protocol
+#       other than tcp, udp, icmp and icmpv6, which EC2 opens on all ports) or a tcp or udp range that
+#       contains an administration or database port (EXPOSED_PORTS; an enclosing range such as 0-65535
+#       fails). The protocol numbers 6, 17, 1 and 58 (number or string) are read as tcp, udp, icmp and
+#       icmpv6, so the port checks apply to them as to the names (IANA protocol numbers, which the
+#       IpProtocol property refers to: https://www.iana.org/assignments/protocol-numbers/protocol-numbers.xhtml).
+#       Ports given as digit strings are read as numbers. Missing ports on tcp or udp, an entry that is
+#       an intrinsic, an intrinsic source, protocol or port, SourcePrefixListId (the list's entries are not
+#       in the rule's view), and a source range of /2 to /7 (IPv4) or /2 to /15 (IPv6), a few of which
+#       together can cover every address and which Guard cannot add up: _UNRESOLVED when the entry could
+#       expose such a port. For a source from anywhere, a tcp or udp port that is not a whole number (0x16
+#       or 55:06, integers in YAML 1.1 that Guard reads as strings) and a negative bound or FromPort above ToPort
+#       (FromPort "is the ICMP type or -1" only for ICMP) are _UNRESOLVED, never an evaluation error
+#   RDS_STORAGE_ENCRYPTED, IAC-SEC-27: AWS::RDS::DBCluster and AWS::RDS::DBInstance outside a cluster
+#       (no DBClusterIdentifier, an empty one "", or Ref AWS::NoValue) with StorageEncrypted false or
+#       missing ("By default, it isn't encrypted"). Instances inside a cluster are skipped: "The encryption
+#       for DB instances is managed by the DB cluster". Membership counts as established only for a
+#       non-empty literal DBClusterIdentifier or exactly {"Ref": "<LogicalId>"} of an AWS::RDS::DBCluster
+#       in the template (the property page states no constraint on the value, so "" is read as no
+#       cluster). Anything else there (Fn::If, whose branch can be AWS::NoValue, which "Removes the
+#       corresponding resource property"; a Ref to a parameter, whose value can be ""; Fn::ImportValue)
+#       leaves the instance possibly standalone: it is judged as standalone and a failure is _UNRESOLVED,
+#       not a skip. Encryption inherited from a source instance, cluster, automated backup or snapshot, and an
+#       intrinsic StorageEncrypted: _UNRESOLVED
+#   LAUNCH_TEMPLATE_IMDSV2_REQUIRED, IAC-SEC-47: AWS::EC2::LaunchTemplate whose
+#       LaunchTemplateData.MetadataOptions.HttpTokens is not `required`; missing fails, because the
+#       documented default depends on the AMI ("If the value of ImdsSupport for the Amazon Machine Image
+#       (AMI) for your instance is v2.0, the default is required"). HttpEndpoint `disabled` passes (no
+#       metadata endpoint at all; "If the parameter is not specified, the default state is enabled").
+#       Intrinsic data, options or HttpTokens: _UNRESOLVED; an intrinsic HttpEndpoint is _UNRESOLVED
+#       whenever HttpTokens is not literally `required`, a missing HttpTokens included
+#   STATEFUL_RESOURCE_RETENTION, IAC-SEC-34: data-holding types (STATEFUL_TYPES) without DeletionPolicy
+#       Retain, RetainExceptOnCreate or Snapshot, or without UpdateReplacePolicy Retain or Snapshot;
+#       missing means Delete for both, except that DeletionPolicy defaults to Snapshot for RDS DB
+#       clusters and for DB instances that leave DBClusterIdentifier out (or remove it with Ref
+#       AWS::NoValue), so a missing DeletionPolicy passes there and UpdateReplacePolicy is still required.
+#       An instance with DBClusterIdentifier "" is standalone but specifies the property, so a missing
+#       DeletionPolicy there is _UNRESOLVED rather than read as the Snapshot default.
+#       AWS::MemoryDB::Cluster is in STATEFUL_TYPES and on neither attribute page's snapshot list, so
+#       Snapshot on it is a finding. Snapshot counts only on a type
+#       CloudFormation can snapshot (DELETION_SNAPSHOT_TYPES): elsewhere it is a finding, because "If you
+#       specify the Snapshot option in the UpdateReplacePolicy for a resource that doesn't support
+#       snapshots, CloudFormation reverts to the default option, which is Delete" (the DeletionPolicy page
+#       states no behaviour for that case, so it is never read as retention there either).
+#       UpdateReplacePolicy Snapshot on AWS::DocDB::DBCluster is _UNRESOLVED: the DeletionPolicy page and
+#       cfn-lint list the type as supporting snapshots, the UpdateReplacePolicy page does not. An
+#       intrinsic policy (allowed under the AWS::LanguageExtensions transform): _UNRESOLVED; a DB instance
+#       whose cluster membership is not established (RDS above) is judged as standalone and a failure is
+#       _UNRESOLVED
+#   SECRET_PROPERTY_LITERAL, IAC-SEC-60: a literal value (a string, number or Boolean) in a property that
+#       carries a secret (SECRET_PROPERTIES below), unless the whole string is one dynamic reference
+#       {{resolve:secretsmanager:...}} or {{resolve:ssm-secure:...}}: the template then holds the reference,
+#       never the secret. A Ref to a template parameter passes: the value is supplied at deployment, and
+#       whether that parameter has NoEcho and no Default is judged by the reviewer under IAC-SEC-61. So does
+#       a Ref to an AWS::SecretsManager::Secret of the template (its ARN). Any other Ref is _UNRESOLVED: to a
+#       parameter typed AWS::SSM::Parameter::Value<...> (a plaintext Parameter Store value, as with
+#       {{resolve:ssm:...}}), to a pseudo parameter, or to another resource, whose Ref is template text (an
+#       AWS::SSM::Parameter's Name) or whatever a custom resource's handler returns. A missing property
+#       passes (SKIP), as with ManageMasterUserPassword, where the service generates and stores the
+#       password, and as with a Secret's GenerateSecretString instead of SecretString. One intrinsic shape
+#       also passes, because it is how CDK synthesises a reference to a secret it manages (aws-cdk-lib's
+#       CfnDynamicReference builds '{{resolve:' + service + ':' + key + '}}', and a token in the key turns
+#       the concatenation into Fn::Join): Fn::Join with the delimiter ""
+#       and exactly three parts, the opening "{{resolve:secretsmanager:", exactly {"Ref": "<LogicalId>"}
+#       naming an AWS::SecretsManager::Secret of the template (a Secret's secretArn in the same stack is its
+#       Ref, which is what CDK emits there, and that Ref "returns the ARN of the secret", which holds no
+#       braces), and a brace-free string ending in "}}" (the key's remaining fields), so every literal part
+#       lies inside the reference. Any other middle part (Fn::Sub, Fn::Join, Fn::If, Fn::GetAtt, a Ref to a
+#       parameter, whose Default is template text, a Ref to any other resource type, such as a custom
+#       resource whose Ref is whatever its handler returns, or a map with a second key) could close the
+#       reference and add literal text, so it is _UNRESOLVED. The same join under "{{resolve:ssm-secure:" is
+#       _UNRESOLVED whatever it Refs: "Parameters of type SecureString are not supported by AWS
+#       CloudFormation", so a resource of the template is never the secure parameter. Unresolved too: any other
+#       intrinsic (Fn::Sub, any other Fn::Join, Fn::If, Fn::GetAtt ...), a string holding any other dynamic
+#       reference (a plaintext ssm parameter, or text around a secure reference), and a LoginProfile chosen
+#       by Fn::If.
+#       Whether ssm-secure is supported on the property is a deployment error, not a leak, and is not checked
+#   TEMPLATE_TRANSFORM_UNRESOLVED, all six ids, coverage for the whole template: the deployed resources are
+#       not the ones Guard reads when the template has a Transform section (SAM, AWS::LanguageExtensions, a
+#       macro; resources an Fn::ForEach loop creates have no Type for the other rules to select, and
+#       Fn::ForEach needs the AWS::LanguageExtensions declaration, so this clause covers it), an
+#       Fn::Transform (AWS::Include or a macro) as Resources or inside a resource's Properties, a
+#       CloudFormation module (a Type ending in ::MODULE, expanded from the registry), a checked resource
+#       (PROPERTY_CHECKED_TYPES) whose whole Properties map is an intrinsic such as Fn::If, or an
+#       AWS::CloudFormation::StackSet, which deploys its TemplateBody or TemplateURL elsewhere. Run the
+#       baseline on the processed template (or the stack set's template) instead. Fn::Transform deeper in a
+#       resource (inside one property) is not seen: Guard has no recursive search
+#
+# Limitations Guard cannot remove: it reads one template and resolves nothing, so it cannot follow a
+# Ref to a parameter value, a condition, a mapping, an imported value, a nested stack's template (CDK
+# nested stacks are separate files in the cloud assembly; run each), a StackSet's template or a module's
+# registered schema (both reported as unknown, above). Guard reads a leading-zero integer as decimal (026
+# is 26), while CloudFormation reads YAML 1.1 ("CloudFormation supports the YAML Version 1.1
+# specification with a few exceptions", template-formats.html, read 2026-11-30; integers are not among
+# them), where 026 is octal 22: Guard never sees the spelling, so this file cannot catch it. Guard's
+# text output names the resource's logical ID but, for an `empty` check such as the port-range one, not
+# the ingress entry's index ("The exists and empty checks don't display the JSON pointer path",
+# writing-rules.html). Security
+# group egress, NACLs, prefix-list contents, AWS::EC2::Instance metadata options and the account-level S3
+# Block Public Access are out of this file's scope and stay with the reviewer.
+#
+# Sources (read 2026-11-27):
+#   Guard language: https://docs.aws.amazon.com/cfn-guard/latest/ug/writing-rules.html ("Clauses are
+#     Boolean expressions that evaluate to either true (PASS) or false (FAIL)"; unary operators `exists`,
+#     `empty`, `is_string`, `is_list`, `is_struct`, `not(!)`; disjunction with `or`; `when` and
+#     named-rule blocks; "Functions are supported only through assignment to a variable");
+#     https://docs.aws.amazon.com/cfn-guard/latest/ug/query-and-filtering.html ("All retrieval errors are
+#     considered failures when evaluating clauses against such queries. The only exception is when
+#     explicit filters are used in the query. When filters are used, associated clauses are skipped");
+#     parameterized rules as AWS publishes them in the Control Tower proactive control CT.EC2.PR.4
+#     (https://docs.aws.amazon.com/controltower/latest/controlreference/ec2-rules.html), which also
+#     lists the blocked high-risk ports 22, 3389, 1433, 1434, 3306, 5432, 9200 and 9300 used here;
+#     parse_int ("converts strings, floats, and chars to integers") from the Guard repository's
+#     docs/FUNCTIONS.md (https://github.com/aws-cloudformation/cloudformation-guard)
+#   Coverage (read 2026-11-30): transform-aws-include.html ("You can use the AWS::Include transform anywhere
+#     within the CloudFormation template except in the template parameters section or the template
+#     version"; "To declare this transform within a section of your CloudFormation template, use the
+#     Fn::Transform intrinsic function"), intrinsic-function-reference-transform.html ("specifies a macro to
+#     perform custom processing on part of a stack template"), UserGuide/modules.html ("Modules are a way
+#     for you to package resource configurations for inclusion across stack templates"; "You pay only for
+#     the resources those modules resolve to in your stacks"), aws-resource-cloudformation-stackset.html
+#     ("You must include either TemplateURL or TemplateBody in a StackSet")
+#   Testing: https://docs.aws.amazon.com/cfn-guard/latest/ug/testing-rules.html ("SKIP - When run against
+#     your input data, the rule isn't triggered")
+#   Security groups: https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-properties-ec2-securitygroup-ingress.html
+#     and aws-resource-ec2-securitygroupingress.html ("Use -1 to specify all protocols. When authorizing
+#     security group rules, specifying -1 or a protocol number other than tcp, udp, icmp, or icmpv6
+#     allows traffic on all ports, regardless of any port range you specify. For tcp, udp, and icmp, you
+#     must specify a port range"; FromPort "If the protocol is TCP or UDP, this is the start of the port
+#     range. If the protocol is ICMP or ICMPv6, this is the ICMP type or -1 (all ICMP types)", read
+#     2026-11-30)
+#   Database default ports, CloudFormation Template Reference: aws-resource-rds-dbinstance.html Port
+#     (MariaDB and MySQL 3306, SQL Server 1433, Oracle 1521, PostgreSQL 5432, Db2 50000),
+#     aws-resource-redshift-cluster.html ("Default: 5439"), aws-resource-neptune-dbcluster.html ("the
+#     default port used is 8182"), aws-resource-docdb-dbinstance.html ("such as 27017"), the ElastiCache
+#     examples in aws-resource-elasticache-replicationgroup.html (6379) and
+#     aws-resource-elasticache-cachecluster.html (11211)
+#   S3: aws-properties-s3-bucket-publicaccessblockconfiguration.html (four Boolean properties,
+#     "Required: No", no default stated)
+#   RDS: aws-resource-rds-dbinstance.html and aws-resource-rds-dbcluster.html, StorageEncrypted
+#   Launch templates: aws-properties-ec2-launchtemplate-metadataoptions.html, HttpTokens and HttpEndpoint
+#   Cluster membership: pseudo-parameter-reference.html (AWS::NoValue "Removes the corresponding resource
+#     property when specified as a return value in the Fn::If intrinsic function")
+#   Retention: aws-attribute-deletionpolicy.html ("If a resource has no DeletionPolicy attribute,
+#     CloudFormation deletes the resource by default"; "The default policy is Snapshot for
+#     AWS::RDS::DBCluster resources and for AWS::RDS::DBInstance resources that don't specify the
+#     DBClusterIdentifier property"; "Resources that support snapshots include" the eight types of
+#     DELETION_SNAPSHOT_TYPES), aws-attribute-updatereplacepolicy.html ("By default, CloudFormation
+#     then deletes the old resource"; the Snapshot fallback to Delete quoted above; its list is the same
+#     without AWS::DocDB::DBCluster), cfn-lint's valid_snapshot_types (src/cfnlint/helpers.py, the same
+#     eight types, used for both attributes), transform-aws-languageextensions.html ("You can also use intrinsic
+#     functions in places where they're typically not allowed"); STATEFUL_TYPES is the data-holding part
+#     of cfn-lint's StatefulResources.json (rule I3011, src/cfnlint/data/AdditionalSpecs/, in
+#     https://github.com/aws-cloudformation/cfn-lint; AWS::S3::Bucket is there marked
+#     DeleteRequiresEmptyResource; left out are cluster-member instances, nested stacks, accounts, EMR
+#     clusters and SQS queues), plus AWS::MemoryDB::Cluster, which that file does not list:
+#     memorydb/latest/devguide/what-is-memorydb.html ("MemoryDB is a durable, in-memory database"; it
+#     "stores data durably across multiple Availability Zones")
+#   Secret properties (SECRET_PROPERTIES), CloudFormation Template Reference: aws-resource-rds-dbinstance.html
+#     MasterUserPassword ("The password for the master user") and ManageMasterUserPassword ("Specifies
+#     whether to manage the master user password with AWS Secrets Manager"); aws-resource-rds-dbcluster.html
+#     MasterUserPassword ("The master password for the DB instance"); aws-resource-docdb-dbcluster.html
+#     MasterUserPassword ("The password for the master database user"); aws-resource-redshift-cluster.html
+#     MasterUserPassword ("The password associated with the admin user account for the cluster") and
+#     ManageMasterPassword; aws-resource-elasticache-replicationgroup.html AuthToken ("The password used to
+#     access a password protected server"); aws-resource-directoryservice-microsoftad.html Password ("The
+#     password for the default administrative user named Admin"); aws-properties-iam-user-loginprofile.html
+#     Password ("The user's password"), the LoginProfile property of aws-resource-iam-user.html;
+#     aws-resource-secretsmanager-secret.html SecretString ("The text to encrypt and store in the secret";
+#     "To generate a random password, use GenerateSecretString instead"); aws-resource-ssm-parameter.html
+#     Type ("Parameters of type SecureString are not supported by AWS CloudFormation");
+#     UserGuide/cloudformation-supplied-parameter-types.html ("AWS::SSM::Parameter::Value<String> A Systems
+#     Manager parameter whose value is a string. This corresponds to the String parameter type in Parameter
+#     Store"; "CloudFormation doesn't support defining template parameters as SecureString Systems Manager
+#     parameter types", read 2026-11-30)
+#   Dynamic references: dynamic-references-secretsmanager.html (pattern
+#     {{resolve:secretsmanager:secret-id:secret-string:json-key:version-stage:version-id}}; "The
+#     secretsmanager dynamic reference can be used in all resource properties") and
+#     dynamic-references-ssm-secure-strings.html (pattern {{resolve:ssm-secure:parameter-name:version}};
+#     "CloudFormation never stores the actual secure string value"); CDK's construction of the reference
+#     in https://github.com/aws/aws-cdk: packages/aws-cdk-lib/core/lib/cfn-dynamic-reference.ts
+#     (super('{{resolve:' + service + ':' + key + '}}')), core/lib/secret-value.ts (secretsManager passes
+#     secretId into the key) and aws-secretsmanager/lib/secret.ts (secretValueFromJson passes
+#     this.secretArn, set by this.getResourceArnAttribute(resource.ref, ...))
+#
+# Usage:
+#   cfn-guard validate --rules <PLUGIN_ROOT>/skills/implementing-cloudformation-from-spec/rules/security-baseline.guard \
+#       --data <template> --show-summary none --structured --output-format json
+# Self-test:
+#   cfn-guard test --rules-file security-baseline.guard --test-data security-baseline_tests.yaml
+# Exit codes (the Guard repository's guard/src/commands/mod.rs): validate 0 pass, 19 a rule failed
+# (a finding or an unknown: read the rule names); test 0 every expectation met, 7 an expectation failed,
+# 1 a test file error. Every other code means the baseline did not run: the source names 5 for an error,
+# a data file that is missing or does not parse exits 255, and a Guard crash exits 101. Parse the
+# structured JSON, not the text report: the text reporter can crash and can print "Number of
+# non-compliant resources 0" for a failed rule.
+
+#
+# Shared values
+#
+
+# A source range of length /0 is every address (0.0.0.0/0, ::/0 and their non-canonical spellings), and a
+# /1 is half of them: two /1 entries (0.0.0.0/1 and 128.0.0.0/1, ::/1 and 8000::/1) are the whole internet,
+# so either half is read as anywhere. Ranges up to /7 (IPv4) or /15 (IPv6) are not judged: a few of them
+# together can also cover every address, and Guard cannot add ranges up, so they are _UNRESOLVED.
+let ANYWHERE = /\/[01]$/
+let BROAD_IPV4 = /\/[2-7]$/
+let BROAD_IPV6 = /\/([2-9]|1[0-5])$/
+# A port EC2 can read as a number: a YAML integer, or a string of digits. Anything else (0x16, 55:06, 22.5)
+# would make parse_int fail mid-rule, so it is _UNRESOLVED before parse_int ever sees it.
+let PORT_DIGITS = /^[0-9]+$/
+# Protocols whose ports EC2 honours, by name or IANA number (tcp 6, udp 17, icmp 1, icmpv6 58); any other
+# protocol, -1 included, opens every port. A YAML number is an integer to Guard and a quoted one a string,
+# so every protocol test pairs the string pattern with the integer list.
+let PORTED_PROTOCOLS = /^(?i)(tcp|udp|icmp|icmpv6|6|17|1|58)$/
+let PORTED_PROTOCOL_NUMBERS = [6, 17, 1, 58]
+let TCP_OR_UDP = /^(?i)(tcp|udp|6|17)$/
+let TCP_OR_UDP_NUMBERS = [6, 17]
+# Remote administration (SSH, RDP) and the default ports of the common database engines.
+let EXPOSED_PORTS = [22, 3389, 1433, 1434, 1521, 3306, 5432, 5439, 6379, 8182, 9200, 9300, 11211, 27017, 50000]
+# CloudFormation accepts a Boolean written as a string; both spellings count as true.
+let TRUE_STRING = /^(?i)true$/
+
+let s3_buckets = Resources.*[ Type == 'AWS::S3::Bucket' ]
+let security_groups = Resources.*[ Type == 'AWS::EC2::SecurityGroup' ]
+let ingress_resources = Resources.*[ Type == 'AWS::EC2::SecurityGroupIngress' ]
+let rds_clusters = Resources.*[ Type == 'AWS::RDS::DBCluster' ]
+# The template's resources, for looking a Ref target up by logical ID. A query inside a parameterized rule
+# is relative to the value passed in, so the root is captured here.
+let template_resources = Resources
+let template_parameters = Parameters
+# A DB instance's encryption and data belong to its cluster only when it surely is a member. Ref
+# AWS::NoValue removes the property and "" names no cluster, so those instances are standalone; a
+# non-empty literal identifier, or a Ref to a DB cluster of this template (rds_cluster_reference), names a
+# cluster. Any other intrinsic (Fn::If, whose branch can be AWS::NoValue, a Ref to a parameter, whose value
+# can be "", Fn::GetAtt, Fn::ImportValue ...) is not proof of membership: such an instance is judged as
+# standalone by the *_UNRESOLVED rules, so a conditional cluster never skips the checks.
+let rds_instances = Resources.*[ Type == 'AWS::RDS::DBInstance'
+                                 Properties.DBClusterIdentifier !exists or
+                                 Properties.DBClusterIdentifier == '' or
+                                 Properties.DBClusterIdentifier.Ref == 'AWS::NoValue' ]
+# Every intrinsic identifier but Ref AWS::NoValue; each use filters out the Refs to a cluster with
+# `when !rds_cluster_reference(...)`, because a filter cannot look a Ref target up.
+let rds_cluster_id_intrinsics = Resources.*[ Type == 'AWS::RDS::DBInstance'
+                                             Properties.DBClusterIdentifier is_struct
+                                             Properties.DBClusterIdentifier.Ref !exists or
+                                             Properties.DBClusterIdentifier.Ref != 'AWS::NoValue' ]
+
+# PASS when the identifier is exactly {"Ref": "<LogicalId>"} of an AWS::RDS::DBCluster in this template.
+# (An empty lookup makes a clause SKIP, not FAIL, so it is tested on its own first.)
+rule rds_cluster_reference(id) {
+    let key_count = count(%id.*)
+    %key_count == 1
+    %id.Ref is_string
+    let cluster_id = %id.Ref
+    let cluster = %template_resources[ keys == %cluster_id ]
+    %cluster !empty
+    %cluster.Type == 'AWS::RDS::DBCluster'
+}
+let launch_templates = Resources.*[ Type == 'AWS::EC2::LaunchTemplate' ]
+
+#
+# IAC-SEC-20: S3 Block Public Access
+#
+
+let s3_declared_blocks = %s3_buckets[ Properties.PublicAccessBlockConfiguration exists
+                                      Properties.PublicAccessBlockConfiguration.'Fn::If' !exists ].Properties.PublicAccessBlockConfiguration
+
+rule S3_PUBLIC_ACCESS_BLOCK_ALL_TRUE when %s3_declared_blocks !empty {
+    %s3_declared_blocks {
+        BlockPublicAcls == true or BlockPublicAcls == %TRUE_STRING or BlockPublicAcls is_struct
+        << [IAC-SEC-20] Violation: BlockPublicAcls is false or missing. Fix: set it to true. >>
+        BlockPublicPolicy == true or BlockPublicPolicy == %TRUE_STRING or BlockPublicPolicy is_struct
+        << [IAC-SEC-20] Violation: BlockPublicPolicy is false or missing. Fix: set it to true. >>
+        IgnorePublicAcls == true or IgnorePublicAcls == %TRUE_STRING or IgnorePublicAcls is_struct
+        << [IAC-SEC-20] Violation: IgnorePublicAcls is false or missing. Fix: set it to true. >>
+        RestrictPublicBuckets == true or RestrictPublicBuckets == %TRUE_STRING or RestrictPublicBuckets is_struct
+        << [IAC-SEC-20] Violation: RestrictPublicBuckets is false or missing. Fix: set it to true. >>
+    }
+}
+
+rule S3_PUBLIC_ACCESS_BLOCK_UNRESOLVED when %s3_buckets !empty {
+    %s3_buckets {
+        Properties.PublicAccessBlockConfiguration.'Fn::If' !exists
+        << [IAC-SEC-20] Unknown: PublicAccessBlockConfiguration is chosen by Fn::If; Guard cannot tell which branch deploys. >>
+        Properties.PublicAccessBlockConfiguration.BlockPublicAcls !is_struct
+        << [IAC-SEC-20] Unknown: BlockPublicAcls is an intrinsic function; Guard cannot resolve it. >>
+        Properties.PublicAccessBlockConfiguration.BlockPublicPolicy !is_struct
+        << [IAC-SEC-20] Unknown: BlockPublicPolicy is an intrinsic function; Guard cannot resolve it. >>
+        Properties.PublicAccessBlockConfiguration.IgnorePublicAcls !is_struct
+        << [IAC-SEC-20] Unknown: IgnorePublicAcls is an intrinsic function; Guard cannot resolve it. >>
+        Properties.PublicAccessBlockConfiguration.RestrictPublicBuckets !is_struct
+        << [IAC-SEC-20] Unknown: RestrictPublicBuckets is an intrinsic function; Guard cannot resolve it. >>
+    }
+}
+
+#
+# IAC-SEC-40: security group ingress from anywhere
+#
+
+# PASS unless the entry, read literally, opens every port or a tcp/udp range holding an exposed port.
+# Values that are intrinsics are left to ingress_entry_is_literal; the caller selects the source.
+rule ingress_entry_exposes_no_port(entry) {
+    %entry {
+        IpProtocol !exists or IpProtocol is_struct or IpProtocol == %PORTED_PROTOCOLS or
+        IpProtocol in %PORTED_PROTOCOL_NUMBERS
+        <<
+            [IAC-SEC-40] Violation: ingress from anywhere on every port (IpProtocol -1, or a protocol EC2 opens
+            on all ports). Fix: name the protocol and port, and narrow the source to the callers that need it.
+        >>
+        when IpProtocol == %TCP_OR_UDP or IpProtocol in %TCP_OR_UDP_NUMBERS
+             FromPort is_int or FromPort == %PORT_DIGITS
+             ToPort is_int or ToPort == %PORT_DIGITS {
+            # Ports may be written as strings ("22"); parse_int reads both forms.
+            let from_port = parse_int(FromPort)
+            let to_port = parse_int(ToPort)
+            let exposed = %EXPOSED_PORTS[ this >= %from_port
+                                          this <= %to_port ]
+            # count(), not `empty`: a filter that keeps one port yields a bare integer, which `empty`
+            # cannot test. The assertion is on FromPort so the report carries the entry's document path
+            # (/Resources/<id>/.../FromPort), which a check on the variable would not.
+            let exposed_count = count(%exposed)
+            when %exposed_count > 0 {
+                FromPort !exists
+                <<
+                    [IAC-SEC-40] Violation: ingress from anywhere to a port range that contains a remote
+                    administration or database port (22, 3389, 1433, 1434, 1521, 3306, 5432, 5439, 6379, 8182,
+                    9200, 9300, 11211, 27017, 50000). Fix: allow only the source security group or the address
+                    ranges that need the port, or put the service behind a load balancer or Session Manager.
+                >>
+            }
+        }
+    }
+}
+
+# PASS when every value that decides exposure is a literal: the protocol, and for tcp/udp both ports.
+rule ingress_entry_is_literal(entry) {
+    %entry {
+        IpProtocol exists
+        << [IAC-SEC-40] Unknown: the ingress entry has no IpProtocol; an intrinsic (Fn::If) stands for the whole entry. >>
+        IpProtocol !is_struct
+        << [IAC-SEC-40] Unknown: IpProtocol is an intrinsic function; Guard cannot resolve it. >>
+        when IpProtocol == %TCP_OR_UDP or IpProtocol in %TCP_OR_UDP_NUMBERS {
+            FromPort exists
+            << [IAC-SEC-40] Unknown: a tcp or udp ingress entry without FromPort; EC2 requires a port range. >>
+            ToPort exists
+            << [IAC-SEC-40] Unknown: a tcp or udp ingress entry without ToPort; EC2 requires a port range. >>
+            FromPort !is_struct
+            << [IAC-SEC-40] Unknown: FromPort is an intrinsic function; Guard cannot resolve it. >>
+            ToPort !is_struct
+            << [IAC-SEC-40] Unknown: ToPort is an intrinsic function; Guard cannot resolve it. >>
+            FromPort !exists or FromPort is_struct or FromPort is_int or FromPort == %PORT_DIGITS
+            << [IAC-SEC-40] Unknown: FromPort is not a whole number (for example 0x16 or 55:06); Guard cannot read the range. >>
+            ToPort !exists or ToPort is_struct or ToPort is_int or ToPort == %PORT_DIGITS
+            << [IAC-SEC-40] Unknown: ToPort is not a whole number (for example 0x16 or 55:06); Guard cannot read the range. >>
+            # -1 is documented for ICMP only ("this is the ICMP type or -1"), and an inverted range has no
+            # documented meaning, so neither is read as "no port".
+            when FromPort is_int or FromPort == %PORT_DIGITS
+                 ToPort is_int or ToPort == %PORT_DIGITS {
+                let from_port = parse_int(FromPort)
+                let to_port = parse_int(ToPort)
+                when %from_port < 0 or %to_port < 0 or %from_port > %to_port {
+                    FromPort !exists
+                    << [IAC-SEC-40] Unknown: a tcp or udp port range with a negative bound or FromPort above ToPort; EC2's reading of it is not documented. >>
+                }
+            }
+        }
+    }
+}
+
+# Unknown when the entry's shape, its source or (for a source from anywhere) its protocol or ports
+# cannot be read, unless the literal protocol and ports show it exposes nothing.
+rule ingress_entry_is_resolved(entry) {
+    %entry {
+        IpProtocol exists
+        << [IAC-SEC-40] Unknown: the ingress entry has no IpProtocol; an intrinsic (Fn::If) stands for the whole entry. >>
+    }
+    %entry[ CidrIp == %ANYWHERE or CidrIpv6 == %ANYWHERE ] {
+        ingress_entry_is_literal(this)
+    }
+    %entry[ CidrIp == %BROAD_IPV4 or CidrIpv6 == %BROAD_IPV6 ] {
+        ingress_entry_is_literal(this)
+        ingress_entry_exposes_no_port(this)
+        <<
+            [IAC-SEC-40] Unknown: the source is a range of /7 or broader (IPv4) or /15 or broader (IPv6), and the
+            entry would expose every port or an administration or database port; a few such ranges together
+            can cover every address.
+        >>
+    }
+    %entry[ CidrIp is_struct or CidrIpv6 is_struct or SourcePrefixListId exists ] {
+        ingress_entry_is_literal(this)
+        ingress_entry_exposes_no_port(this)
+        <<
+            [IAC-SEC-40] Unknown: the source is an intrinsic function or a prefix list, and the entry would
+            expose every port or an administration or database port if that source is anywhere.
+        >>
+    }
+}
+
+# The source filter sits at the call: a parameterized rule whose clauses all skip does not count as a
+# PASS for its caller, so the called rule always evaluates at least one clause.
+rule SECURITY_GROUP_INGRESS_FROM_ANYWHERE when %security_groups !empty or %ingress_resources !empty {
+    when %security_groups !empty {
+        %security_groups[ Properties.SecurityGroupIngress is_list ].Properties.SecurityGroupIngress[ CidrIp == %ANYWHERE or
+                                                                                                    CidrIpv6 == %ANYWHERE ] {
+            ingress_entry_exposes_no_port(this)
+            << [IAC-SEC-40] Violation: an inline SecurityGroupIngress entry is open to anywhere on an exposed port. >>
+        }
+    }
+    when %ingress_resources !empty {
+        %ingress_resources[ Properties.CidrIp == %ANYWHERE or Properties.CidrIpv6 == %ANYWHERE ].Properties {
+            ingress_entry_exposes_no_port(this)
+            << [IAC-SEC-40] Violation: an AWS::EC2::SecurityGroupIngress resource is open to anywhere on an exposed port. >>
+        }
+    }
+}
+
+rule SECURITY_GROUP_INGRESS_FROM_ANYWHERE_UNRESOLVED when %security_groups !empty or %ingress_resources !empty {
+    when %security_groups !empty {
+        %security_groups {
+            Properties.SecurityGroupIngress !is_struct
+            << [IAC-SEC-40] Unknown: SecurityGroupIngress is an intrinsic function (Fn::If); Guard cannot read its entries. >>
+        }
+        %security_groups[ Properties.SecurityGroupIngress is_list ].Properties.SecurityGroupIngress[*] {
+            ingress_entry_is_resolved(this)
+            << [IAC-SEC-40] Unknown: an inline SecurityGroupIngress entry cannot be judged from the template. >>
+        }
+    }
+    when %ingress_resources !empty {
+        %ingress_resources.Properties {
+            ingress_entry_is_resolved(this)
+            << [IAC-SEC-40] Unknown: an AWS::EC2::SecurityGroupIngress resource cannot be judged from the template. >>
+        }
+    }
+}
+
+#
+# IAC-SEC-27: RDS storage encryption
+#
+
+let rds_own_encryption_clusters = %rds_clusters[ Properties.SourceDBClusterIdentifier !exists
+                                                 Properties.SnapshotIdentifier !exists ]
+let rds_own_encryption_instances = %rds_instances[ Properties.SourceDBInstanceIdentifier !exists
+                                                   Properties.SourceDbiResourceId !exists
+                                                   Properties.SourceDBInstanceAutomatedBackupsArn !exists
+                                                   Properties.DBSnapshotIdentifier !exists ]
+
+rule RDS_STORAGE_ENCRYPTED when %rds_clusters !empty or %rds_instances !empty {
+    when %rds_own_encryption_clusters !empty {
+        %rds_own_encryption_clusters {
+            Properties.StorageEncrypted == true or
+            Properties.StorageEncrypted == %TRUE_STRING or
+            Properties.StorageEncrypted is_struct
+            <<
+                [IAC-SEC-27] Violation: the DB cluster's StorageEncrypted is false or missing, and encryption can
+                only be chosen at creation. Fix: set StorageEncrypted to true (with KmsKeyId when a customer
+                managed key is required).
+            >>
+        }
+    }
+    when %rds_own_encryption_instances !empty {
+        %rds_own_encryption_instances {
+            Properties.StorageEncrypted == true or
+            Properties.StorageEncrypted == %TRUE_STRING or
+            Properties.StorageEncrypted is_struct
+            <<
+                [IAC-SEC-27] Violation: the DB instance's StorageEncrypted is false or missing ("By default, it
+                isn't encrypted"). Fix: set StorageEncrypted to true (with KmsKeyId when a customer managed key
+                is required).
+            >>
+        }
+    }
+}
+
+rule RDS_STORAGE_ENCRYPTED_UNRESOLVED when %rds_clusters !empty or %rds_instances !empty or
+                                           %rds_cluster_id_intrinsics !empty {
+    when %rds_clusters !empty {
+        %rds_clusters {
+            Properties.StorageEncrypted !is_struct
+            << [IAC-SEC-27] Unknown: the DB cluster's StorageEncrypted is an intrinsic function; Guard cannot resolve it. >>
+            Properties.SourceDBClusterIdentifier !exists
+            << [IAC-SEC-27] Unknown: the DB cluster inherits encryption from SourceDBClusterIdentifier; confirm the source is encrypted. >>
+            Properties.SnapshotIdentifier !exists
+            << [IAC-SEC-27] Unknown: the DB cluster restores from SnapshotIdentifier; confirm the snapshot or StorageEncrypted encrypts it. >>
+        }
+    }
+    when %rds_instances !empty {
+        %rds_instances {
+            Properties.StorageEncrypted !is_struct
+            << [IAC-SEC-27] Unknown: the DB instance's StorageEncrypted is an intrinsic function; Guard cannot resolve it. >>
+            Properties.SourceDBInstanceIdentifier !exists
+            << [IAC-SEC-27] Unknown: the DB instance inherits encryption from SourceDBInstanceIdentifier; confirm the source is encrypted. >>
+            Properties.SourceDbiResourceId !exists
+            << [IAC-SEC-27] Unknown: the DB instance inherits encryption from SourceDbiResourceId; confirm the source is encrypted. >>
+            Properties.SourceDBInstanceAutomatedBackupsArn !exists
+            << [IAC-SEC-27] Unknown: the DB instance inherits encryption from SourceDBInstanceAutomatedBackupsArn; confirm the backup is encrypted. >>
+            Properties.DBSnapshotIdentifier !exists
+            << [IAC-SEC-27] Unknown: the DB instance inherits encryption from DBSnapshotIdentifier; confirm the snapshot is encrypted. >>
+        }
+    }
+    # Judged as standalone: only an instance that encrypts its own storage is safe in both branches.
+    when %rds_cluster_id_intrinsics !empty {
+        %rds_cluster_id_intrinsics {
+          when !rds_cluster_reference(Properties.DBClusterIdentifier) {
+            Properties.StorageEncrypted == true or Properties.StorageEncrypted == %TRUE_STRING
+            <<
+                [IAC-SEC-27] Unknown: DBClusterIdentifier is an intrinsic function other than a Ref to a DB
+                cluster of this template (Fn::If can return AWS::NoValue), so the DB instance may deploy outside
+                a cluster, where StorageEncrypted is not true. Confirm the instance is always a cluster member,
+                or set StorageEncrypted to true.
+            >>
+            Properties.SourceDBInstanceIdentifier !exists
+            << [IAC-SEC-27] Unknown: cluster membership is not established and the DB instance inherits encryption from SourceDBInstanceIdentifier. >>
+            Properties.SourceDbiResourceId !exists
+            << [IAC-SEC-27] Unknown: cluster membership is not established and the DB instance inherits encryption from SourceDbiResourceId. >>
+            Properties.SourceDBInstanceAutomatedBackupsArn !exists
+            << [IAC-SEC-27] Unknown: cluster membership is not established and the DB instance inherits encryption from SourceDBInstanceAutomatedBackupsArn. >>
+            Properties.DBSnapshotIdentifier !exists
+            << [IAC-SEC-27] Unknown: cluster membership is not established and the DB instance inherits encryption from DBSnapshotIdentifier. >>
+          }
+        }
+    }
+}
+
+#
+# IAC-SEC-47: IMDSv2 on launch templates
+#
+
+let literal_launch_templates = %launch_templates[ Properties.LaunchTemplateData.'Fn::If' !exists
+                                                  Properties.LaunchTemplateData.MetadataOptions.'Fn::If' !exists ]
+
+rule LAUNCH_TEMPLATE_IMDSV2_REQUIRED when %literal_launch_templates !empty {
+    %literal_launch_templates.Properties {
+        LaunchTemplateData.MetadataOptions.HttpTokens == 'required' or
+        LaunchTemplateData.MetadataOptions.HttpTokens is_struct or
+        LaunchTemplateData.MetadataOptions.HttpEndpoint == 'disabled' or
+        LaunchTemplateData.MetadataOptions.HttpEndpoint is_struct
+        <<
+            [IAC-SEC-47] Violation: the launch template does not require IMDSv2 (MetadataOptions.HttpTokens is
+            optional or missing, and the missing default depends on the AMI). Fix: set
+            LaunchTemplateData.MetadataOptions.HttpTokens to required.
+        >>
+    }
+}
+
+rule LAUNCH_TEMPLATE_IMDSV2_UNRESOLVED when %launch_templates !empty {
+    %launch_templates.Properties {
+        LaunchTemplateData.'Fn::If' !exists
+        << [IAC-SEC-47] Unknown: LaunchTemplateData is chosen by Fn::If; Guard cannot tell which branch deploys. >>
+        LaunchTemplateData.MetadataOptions.'Fn::If' !exists
+        << [IAC-SEC-47] Unknown: MetadataOptions is chosen by Fn::If; Guard cannot tell which branch deploys. >>
+        LaunchTemplateData.MetadataOptions.HttpTokens !is_struct
+        << [IAC-SEC-47] Unknown: HttpTokens is an intrinsic function; Guard cannot resolve it. >>
+        # One disjunction, not `when HttpTokens != 'required'`: a `when` on a missing HttpTokens cannot
+        # retrieve it and skips its block, which let a missing HttpTokens with an intrinsic HttpEndpoint
+        # pass both rules. A missing HttpEndpoint is not an intrinsic and passes here.
+        LaunchTemplateData.MetadataOptions.HttpTokens == 'required' or
+        LaunchTemplateData.MetadataOptions.HttpTokens is_struct or
+        LaunchTemplateData.MetadataOptions.HttpEndpoint !is_struct
+        <<
+            [IAC-SEC-47] Unknown: HttpEndpoint is an intrinsic function and HttpTokens is missing or does not
+            require IMDSv2, so the template may enable an endpoint that accepts IMDSv1.
+        >>
+    }
+}
+
+#
+# IAC-SEC-34: retention of data-holding resources
+#
+
+# DeletionPolicy defaults to Snapshot for these; only UpdateReplacePolicy has to be set. The default is
+# documented for instances "that don't specify the DBClusterIdentifier property", so it is assumed only
+# when the property is absent (or removed by Ref AWS::NoValue). An instance with DBClusterIdentifier ""
+# (rds_empty_cluster_ids) is standalone but specifies the property, so a missing DeletionPolicy there is
+# unknown; an instance of %rds_cluster_id_intrinsics is judged as standalone by the _UNRESOLVED rule.
+let snapshot_default_stateful = Resources.*[ Type in ['AWS::RDS::DBCluster', 'AWS::RDS::DBInstance']
+                                             Type == 'AWS::RDS::DBCluster' or
+                                             Properties.DBClusterIdentifier !exists or
+                                             Properties.DBClusterIdentifier.Ref == 'AWS::NoValue' ]
+let rds_empty_cluster_ids = Resources.*[ Type == 'AWS::RDS::DBInstance'
+                                         Properties.DBClusterIdentifier == '' ]
+# The types CloudFormation can snapshot, as the DeletionPolicy page lists them; the UpdateReplacePolicy
+# page lists the same without AWS::DocDB::DBCluster, so that one combination is unknown (header). On any
+# other type Snapshot is no retention: for replacement it "reverts to the default option, which is Delete".
+let DELETION_SNAPSHOT_TYPES = [
+    'AWS::DocDB::DBCluster',
+    'AWS::EC2::Volume',
+    'AWS::ElastiCache::CacheCluster',
+    'AWS::ElastiCache::ReplicationGroup',
+    'AWS::Neptune::DBCluster',
+    'AWS::RDS::DBCluster',
+    'AWS::RDS::DBInstance',
+    'AWS::Redshift::Cluster'
+]
+# Cluster member instances (RDS, DocumentDB, Neptune) hold no data of their own: the cluster does.
+let delete_default_stateful = Resources.*[ Type in [
+    'AWS::Backup::BackupVault',
+    'AWS::Cognito::UserPool',
+    'AWS::DocDB::DBCluster',
+    'AWS::DynamoDB::GlobalTable',
+    'AWS::DynamoDB::Table',
+    'AWS::EC2::Volume',
+    'AWS::EFS::FileSystem',
+    'AWS::ElastiCache::CacheCluster',
+    'AWS::ElastiCache::ReplicationGroup',
+    'AWS::Elasticsearch::Domain',
+    'AWS::FSx::FileSystem',
+    'AWS::KMS::Key',
+    'AWS::Kinesis::Stream',
+    'AWS::Logs::LogGroup',
+    'AWS::MemoryDB::Cluster',
+    'AWS::Neptune::DBCluster',
+    'AWS::OpenSearchService::Domain',
+    'AWS::QLDB::Ledger',
+    'AWS::Redshift::Cluster',
+    'AWS::S3::Bucket',
+    'AWS::SDB::Domain',
+    'AWS::SecretsManager::Secret'
+] ]
+let snapshot_unsupported_stateful = %delete_default_stateful[ Type !in %DELETION_SNAPSHOT_TYPES ]
+let replacement_snapshot_undocumented = %delete_default_stateful[ Type == 'AWS::DocDB::DBCluster' ]
+
+rule STATEFUL_RESOURCE_RETENTION when %delete_default_stateful !empty or %snapshot_default_stateful !empty or
+                                      %rds_empty_cluster_ids !empty {
+    # A missing DeletionPolicy is left to the _UNRESOLVED twin here (header).
+    when %rds_empty_cluster_ids !empty {
+        %rds_empty_cluster_ids {
+            DeletionPolicy !exists or
+            DeletionPolicy in ['Retain', 'RetainExceptOnCreate', 'Snapshot'] or
+            DeletionPolicy is_struct
+            << [IAC-SEC-34] Violation: DeletionPolicy Delete on a standalone DB instance (DBClusterIdentifier is empty) deletes it without a snapshot. >>
+            UpdateReplacePolicy in ['Retain', 'Snapshot'] or UpdateReplacePolicy is_struct
+            <<
+                [IAC-SEC-34] Violation: a standalone DB instance (DBClusterIdentifier is empty) without
+                UpdateReplacePolicy Retain or Snapshot is deleted without a snapshot when an update replaces it.
+                Fix: set UpdateReplacePolicy.
+            >>
+        }
+    }
+    when %delete_default_stateful !empty {
+        %delete_default_stateful {
+            DeletionPolicy in ['Retain', 'RetainExceptOnCreate', 'Snapshot'] or DeletionPolicy is_struct
+            <<
+                [IAC-SEC-34] Violation: a data-holding resource without DeletionPolicy Retain, RetainExceptOnCreate
+                or Snapshot is deleted with its data when the stack or the resource is removed. Fix: set
+                DeletionPolicy, or record that the specification calls this data ephemeral.
+            >>
+            UpdateReplacePolicy in ['Retain', 'Snapshot'] or UpdateReplacePolicy is_struct
+            <<
+                [IAC-SEC-34] Violation: a data-holding resource without UpdateReplacePolicy Retain or Snapshot
+                loses its data when an update replaces it. Fix: set UpdateReplacePolicy, or record that the
+                specification calls this data ephemeral.
+            >>
+        }
+    }
+    # The list check above accepts Snapshot; here it is refused where the type cannot be snapshotted. A
+    # missing policy passes these two clauses (the clauses above already report it).
+    when %snapshot_unsupported_stateful !empty {
+        %snapshot_unsupported_stateful {
+            DeletionPolicy !exists or DeletionPolicy is_struct or DeletionPolicy != 'Snapshot'
+            <<
+                [IAC-SEC-34] Violation: DeletionPolicy Snapshot on a resource type CloudFormation cannot snapshot
+                keeps no copy of its data. Fix: set DeletionPolicy to Retain or RetainExceptOnCreate.
+            >>
+            UpdateReplacePolicy !exists or UpdateReplacePolicy is_struct or UpdateReplacePolicy != 'Snapshot'
+            <<
+                [IAC-SEC-34] Violation: UpdateReplacePolicy Snapshot on a resource type CloudFormation cannot
+                snapshot reverts to Delete, so a replacement deletes the data. Fix: set UpdateReplacePolicy to Retain.
+            >>
+        }
+    }
+    when %snapshot_default_stateful !empty {
+        %snapshot_default_stateful {
+            DeletionPolicy !exists or
+            DeletionPolicy in ['Retain', 'RetainExceptOnCreate', 'Snapshot'] or
+            DeletionPolicy is_struct
+            << [IAC-SEC-34] Violation: DeletionPolicy Delete on an RDS cluster or standalone instance overrides its Snapshot default. >>
+            UpdateReplacePolicy in ['Retain', 'Snapshot'] or UpdateReplacePolicy is_struct
+            <<
+                [IAC-SEC-34] Violation: an RDS cluster or standalone instance without UpdateReplacePolicy Retain or
+                Snapshot is deleted without a snapshot when an update replaces it. Fix: set UpdateReplacePolicy.
+            >>
+        }
+    }
+}
+
+rule STATEFUL_RESOURCE_RETENTION_UNRESOLVED when %delete_default_stateful !empty or %snapshot_default_stateful !empty or
+                                                 %rds_cluster_id_intrinsics !empty or %rds_empty_cluster_ids !empty {
+    when %rds_empty_cluster_ids !empty {
+        %rds_empty_cluster_ids {
+            DeletionPolicy exists
+            <<
+                [IAC-SEC-34] Unknown: DBClusterIdentifier is empty and DeletionPolicy is not set. The Snapshot
+                default is documented for instances that don't specify DBClusterIdentifier, so whether this one
+                is snapshotted or deleted is not known. Fix: set DeletionPolicy.
+            >>
+            DeletionPolicy !is_struct
+            << [IAC-SEC-34] Unknown: DeletionPolicy is an intrinsic function; Guard cannot resolve it. >>
+            UpdateReplacePolicy !is_struct
+            << [IAC-SEC-34] Unknown: UpdateReplacePolicy is an intrinsic function; Guard cannot resolve it. >>
+        }
+    }
+    when %delete_default_stateful !empty {
+        %delete_default_stateful {
+            DeletionPolicy !is_struct
+            << [IAC-SEC-34] Unknown: DeletionPolicy is an intrinsic function; Guard cannot resolve it. >>
+            UpdateReplacePolicy !is_struct
+            << [IAC-SEC-34] Unknown: UpdateReplacePolicy is an intrinsic function; Guard cannot resolve it. >>
+        }
+    }
+    when %replacement_snapshot_undocumented !empty {
+        %replacement_snapshot_undocumented {
+            UpdateReplacePolicy !exists or UpdateReplacePolicy is_struct or UpdateReplacePolicy != 'Snapshot'
+            <<
+                [IAC-SEC-34] Unknown: UpdateReplacePolicy Snapshot on a DocumentDB cluster. The UpdateReplacePolicy
+                page does not list the type as supporting snapshots (unsupported Snapshot reverts to Delete), the
+                DeletionPolicy page does. Confirm a replacement snapshots the cluster, or set Retain.
+            >>
+        }
+    }
+    # Judged as standalone, where the instance holds its own data. A missing DeletionPolicy is not read as
+    # the Snapshot default: the identifier may resolve to "" (a parameter) rather than be removed.
+    when %rds_cluster_id_intrinsics !empty {
+        %rds_cluster_id_intrinsics {
+          when !rds_cluster_reference(Properties.DBClusterIdentifier) {
+            DeletionPolicy in ['Retain', 'RetainExceptOnCreate', 'Snapshot']
+            <<
+                [IAC-SEC-34] Unknown: cluster membership is not established (DBClusterIdentifier is an intrinsic
+                function other than a Ref to a DB cluster of this template) and DeletionPolicy is missing or
+                would delete the instance without a snapshot if it deploys outside a cluster.
+            >>
+            UpdateReplacePolicy in ['Retain', 'Snapshot']
+            <<
+                [IAC-SEC-34] Unknown: cluster membership is not established (DBClusterIdentifier is an intrinsic
+                function other than a Ref to a DB cluster of this template) and, outside a cluster, an update
+                that replaces the instance deletes its data without UpdateReplacePolicy Retain or Snapshot.
+            >>
+          }
+        }
+    }
+    when %snapshot_default_stateful !empty {
+        %snapshot_default_stateful {
+            DeletionPolicy !is_struct
+            << [IAC-SEC-34] Unknown: DeletionPolicy is an intrinsic function; Guard cannot resolve it. >>
+            UpdateReplacePolicy !is_struct
+            << [IAC-SEC-34] Unknown: UpdateReplacePolicy is an intrinsic function; Guard cannot resolve it. >>
+        }
+    }
+}
+
+#
+# IAC-SEC-60: literal secrets in secret-bearing properties
+#
+
+# SECRET_PROPERTIES, the documented secret-bearing properties this rule reads:
+#   AWS::RDS::DBInstance, AWS::RDS::DBCluster, AWS::DocDB::DBCluster, AWS::Redshift::Cluster  MasterUserPassword
+#   AWS::ElastiCache::ReplicationGroup                                                        AuthToken
+#   AWS::DirectoryService::MicrosoftAD                                                        Password
+#   AWS::IAM::User                                                                            LoginProfile.Password
+#   AWS::SecretsManager::Secret                                                               SecretString
+# Each selection keeps only resources that set the property, so a missing one (a managed password, a
+# Secret's GenerateSecretString) is SKIP.
+let master_password_resources = Resources.*[ Type in ['AWS::RDS::DBInstance', 'AWS::RDS::DBCluster',
+                                                      'AWS::DocDB::DBCluster', 'AWS::Redshift::Cluster']
+                                             Properties.MasterUserPassword exists ]
+let auth_token_groups = Resources.*[ Type == 'AWS::ElastiCache::ReplicationGroup'
+                                     Properties.AuthToken exists ]
+let directory_passwords = Resources.*[ Type == 'AWS::DirectoryService::MicrosoftAD'
+                                       Properties.Password exists ]
+let login_profile_users = Resources.*[ Type == 'AWS::IAM::User'
+                                       Properties.LoginProfile exists ]
+let secret_strings = Resources.*[ Type == 'AWS::SecretsManager::Secret'
+                                  Properties.SecretString exists ]
+
+# The whole value is one secure dynamic reference. Any "{{resolve:" in a string excuses it from the finding
+# rule: either it is this form, or the _UNRESOLVED twin fails on it (a plaintext ssm parameter, text around
+# a reference), so the template's own text never decides a pass by containing a reference somewhere.
+let SECURE_DYNAMIC_REFERENCE = /^\{\{resolve:(secretsmanager|ssm-secure):[^{}]+\}\}$/
+let DYNAMIC_REFERENCE = /\{\{resolve:/
+# The two literal parts of CDK's three-part Fn::Join around the secret's Ref (header). Only secretsmanager
+# opens it: CloudFormation cannot create a SecureString parameter, so an ssm-secure join never Refs one.
+let SECURE_REFERENCE_OPENING = /^\{\{resolve:secretsmanager:$/
+let SECURE_REFERENCE_CLOSING = /^[^{}]*\}\}$/
+
+# PASS when the part is exactly {"Ref": "<LogicalId>"} of an AWS::SecretsManager::Secret of this
+# template, whose Ref is the secret's ARN. Any other map (Fn::Sub, Fn::Join, Fn::If, a second key) can
+# yield "}}" plus literal text, a parameter's Default is template text, and another resource's Ref (a
+# custom resource returns whatever its handler sends) is not known to be brace-free, so none of them
+# proves the reference's boundary.
+rule secure_reference_target(part) {
+    secret_ref_to_secret(%part)
+}
+
+# PASS when the value is Fn::Join "" over exactly the opening, a Ref to a resource and the closing. A
+# literal anywhere outside the reference (a fourth part, a delimiter) fails, so only the reference's key
+# is literal. (A clause cannot start with a quoted key such as 'Fn::Join': Guard parses it as a string
+# literal.)
+rule secure_reference_join(value) {
+    %value.'Fn::Join'[0] == ''
+    let parts = %value.'Fn::Join'[1][*]
+    let part_count = count(%parts)
+    %part_count == 3
+    %value.'Fn::Join'[1][0] == %SECURE_REFERENCE_OPENING
+    secure_reference_target(%value.'Fn::Join'[1][1])
+    %value.'Fn::Join'[1][2] == %SECURE_REFERENCE_CLOSING
+}
+
+# PASS when the value is exactly {"Ref": "<name>"} of a template parameter whose value is supplied at
+# deployment. A parameter typed AWS::SSM::Parameter::Value<...> reads a plaintext Parameter Store value ("This
+# corresponds to the String parameter type in Parameter Store"), the same as {{resolve:ssm:...}}, so it
+# does not pass. A pseudo parameter (AWS::StackName ...) is no parameter of the template and does not pass.
+rule secret_ref_to_parameter(value) {
+    let key_count = count(%value.*)
+    %key_count == 1
+    %value.Ref is_string
+    let parameter_name = %value.Ref
+    let parameter = %template_parameters[ keys == %parameter_name ]
+    %parameter !empty
+    %parameter.Type != /^AWS::SSM::Parameter::Value</
+}
+
+# PASS when the value is exactly {"Ref": "<LogicalId>"} of an AWS::SecretsManager::Secret of the template:
+# its Ref is the secret's ARN, never secret text. A Ref to any other resource is template text or whatever a
+# handler returns (an AWS::SSM::Parameter's Ref is its Name; a custom resource's is its physical id).
+rule secret_ref_to_secret(value) {
+    let key_count = count(%value.*)
+    %key_count == 1
+    %value.Ref is_string
+    let logical_id = %value.Ref
+    let referenced = %template_resources[ keys == %logical_id ]
+    %referenced !empty
+    %referenced.Type == 'AWS::SecretsManager::Secret'
+}
+
+# PASS when an intrinsic value is one of the two Ref forms above or the CDK reference shape; a literal value
+# is not this rule's concern (the finding rule judges it).
+rule secret_value_is_reference(value) {
+    %value !is_struct or secret_ref_to_parameter(%value) or secret_ref_to_secret(%value) or
+    secure_reference_join(%value)
+}
+
+# PASS when a string holding a dynamic reference is exactly one secure reference.
+rule secret_string_is_secure_reference(value) {
+    %value !is_string or %value == %SECURE_DYNAMIC_REFERENCE or %value != %DYNAMIC_REFERENCE
+}
+
+rule SECRET_PROPERTY_LITERAL when %master_password_resources !empty or %auth_token_groups !empty or
+                                  %directory_passwords !empty or %login_profile_users !empty or
+                                  %secret_strings !empty {
+    when %secret_strings !empty {
+        %secret_strings {
+            Properties.SecretString is_struct or Properties.SecretString == %DYNAMIC_REFERENCE
+            <<
+                [IAC-SEC-60] Violation: the secret's SecretString is a literal value in the template and its
+                history. Fix: use GenerateSecretString, or a Ref to a NoEcho parameter without a Default, and
+                rotate the committed value.
+            >>
+        }
+    }
+    when %master_password_resources !empty {
+        %master_password_resources {
+            Properties.MasterUserPassword is_struct or Properties.MasterUserPassword == %DYNAMIC_REFERENCE
+            <<
+                [IAC-SEC-60] Violation: MasterUserPassword is a literal value in the template and its history.
+                Fix: set ManageMasterUserPassword (ManageMasterPassword on Redshift) or use a
+                {{resolve:secretsmanager:...}} reference, and rotate the committed password.
+            >>
+        }
+    }
+    when %auth_token_groups !empty {
+        %auth_token_groups {
+            Properties.AuthToken is_struct or Properties.AuthToken == %DYNAMIC_REFERENCE
+            <<
+                [IAC-SEC-60] Violation: the replication group's AuthToken is a literal value in the template. Fix:
+                use a {{resolve:secretsmanager:...}} or {{resolve:ssm-secure:...}} reference, and rotate the token.
+            >>
+        }
+    }
+    when %directory_passwords !empty {
+        %directory_passwords {
+            Properties.Password is_struct or Properties.Password == %DYNAMIC_REFERENCE
+            <<
+                [IAC-SEC-60] Violation: the directory's Admin Password is a literal value in the template. Fix: use
+                a {{resolve:secretsmanager:...}} or {{resolve:ssm-secure:...}} reference, and reset the password.
+            >>
+        }
+    }
+    when %login_profile_users !empty {
+        %login_profile_users {
+            # A LoginProfile chosen by Fn::If has no Password to read here; the _UNRESOLVED twin reports it.
+            when Properties.LoginProfile.'Fn::If' !exists {
+                Properties.LoginProfile.Password is_struct or Properties.LoginProfile.Password == %DYNAMIC_REFERENCE
+                <<
+                    [IAC-SEC-60] Violation: the IAM user's LoginProfile Password is a literal value in the template.
+                    Fix: use a {{resolve:secretsmanager:...}} or {{resolve:ssm-secure:...}} reference, and reset
+                    the password.
+                >>
+            }
+        }
+    }
+}
+
+rule SECRET_PROPERTY_LITERAL_UNRESOLVED when %master_password_resources !empty or %auth_token_groups !empty or
+                                             %directory_passwords !empty or %login_profile_users !empty or
+                                             %secret_strings !empty {
+    when %secret_strings !empty {
+        %secret_strings {
+            secret_value_is_reference(Properties.SecretString)
+            << [IAC-SEC-60] Unknown: SecretString is an intrinsic function other than a Ref to a template parameter (not an SSM parameter type) or to a Secrets Manager secret; Guard cannot tell whether it is a literal. >>
+            secret_string_is_secure_reference(Properties.SecretString)
+            << [IAC-SEC-60] Unknown: SecretString holds a dynamic reference that is not one secretsmanager or ssm-secure reference. >>
+        }
+    }
+    when %master_password_resources !empty {
+        %master_password_resources {
+            secret_value_is_reference(Properties.MasterUserPassword)
+            << [IAC-SEC-60] Unknown: MasterUserPassword is an intrinsic function other than a Ref to a template parameter (not an SSM parameter type) or to a Secrets Manager secret; Guard cannot tell whether it is a literal. >>
+            secret_string_is_secure_reference(Properties.MasterUserPassword)
+            << [IAC-SEC-60] Unknown: MasterUserPassword holds a dynamic reference that is not one secretsmanager or ssm-secure reference. >>
+        }
+    }
+    when %auth_token_groups !empty {
+        %auth_token_groups {
+            secret_value_is_reference(Properties.AuthToken)
+            << [IAC-SEC-60] Unknown: AuthToken is an intrinsic function other than a Ref to a template parameter (not an SSM parameter type) or to a Secrets Manager secret; Guard cannot tell whether it is a literal. >>
+            secret_string_is_secure_reference(Properties.AuthToken)
+            << [IAC-SEC-60] Unknown: AuthToken holds a dynamic reference that is not one secretsmanager or ssm-secure reference. >>
+        }
+    }
+    when %directory_passwords !empty {
+        %directory_passwords {
+            secret_value_is_reference(Properties.Password)
+            << [IAC-SEC-60] Unknown: Password is an intrinsic function other than a Ref to a template parameter (not an SSM parameter type) or to a Secrets Manager secret; Guard cannot tell whether it is a literal. >>
+            secret_string_is_secure_reference(Properties.Password)
+            << [IAC-SEC-60] Unknown: Password holds a dynamic reference that is not one secretsmanager or ssm-secure reference. >>
+        }
+    }
+    when %login_profile_users !empty {
+        %login_profile_users {
+            Properties.LoginProfile.'Fn::If' !exists
+            << [IAC-SEC-60] Unknown: LoginProfile is chosen by Fn::If; Guard cannot tell which branch deploys. >>
+            when Properties.LoginProfile.'Fn::If' !exists {
+                secret_value_is_reference(Properties.LoginProfile.Password)
+                << [IAC-SEC-60] Unknown: the LoginProfile Password is an intrinsic function other than a Ref to a template parameter (not an SSM parameter type) or to a Secrets Manager secret; Guard cannot tell whether it is a literal. >>
+                secret_string_is_secure_reference(Properties.LoginProfile.Password)
+                << [IAC-SEC-60] Unknown: the LoginProfile Password holds a dynamic reference that is not one secretsmanager or ssm-secure reference. >>
+            }
+        }
+    }
+}
+
+#
+# Coverage: a template Guard does not see as deployed
+#
+
+# Types whose Properties the rules above read. A Properties map replaced by an intrinsic (Fn::If choosing
+# between two maps) hides every property from them; Fn::Transform has its own clause.
+let PROPERTY_CHECKED_TYPES = [
+    'AWS::DirectoryService::MicrosoftAD',
+    'AWS::DocDB::DBCluster',
+    'AWS::EC2::LaunchTemplate',
+    'AWS::EC2::SecurityGroup',
+    'AWS::EC2::SecurityGroupIngress',
+    'AWS::ElastiCache::ReplicationGroup',
+    'AWS::IAM::User',
+    'AWS::RDS::DBCluster',
+    'AWS::RDS::DBInstance',
+    'AWS::Redshift::Cluster',
+    'AWS::S3::Bucket',
+    'AWS::SecretsManager::Secret'
+]
+let module_resources = Resources.*[ Type == /::MODULE$/ ]
+let transformed_properties = Resources.*[ Properties is_struct
+                                          Properties.'Fn::Transform' exists ]
+let intrinsic_properties = Resources.*[ Type in %PROPERTY_CHECKED_TYPES
+                                        Properties is_struct
+                                        Properties.'Fn::Transform' !exists
+                                        Properties[ keys == /^(Fn::|Ref$)/ ] !empty ]
+let stack_sets = Resources.*[ Type == 'AWS::CloudFormation::StackSet' ]
+
+rule TEMPLATE_TRANSFORM_UNRESOLVED {
+    Transform !exists
+    <<
+        [IAC-SEC-20, IAC-SEC-27, IAC-SEC-34, IAC-SEC-40, IAC-SEC-47, IAC-SEC-60] Unknown: the template declares a Transform,
+        so the deployed resources differ from the ones Guard reads. Run the baseline on the processed template.
+    >>
+    Resources.'Fn::Transform' !exists
+    <<
+        [IAC-SEC-20, IAC-SEC-27, IAC-SEC-34, IAC-SEC-40, IAC-SEC-47, IAC-SEC-60] Unknown: Resources is an Fn::Transform
+        (AWS::Include or a macro), so the deployed resources are not in the template. Run the baseline on the
+        processed template.
+    >>
+    %transformed_properties empty
+    <<
+        [IAC-SEC-20, IAC-SEC-27, IAC-SEC-34, IAC-SEC-40, IAC-SEC-47, IAC-SEC-60] Unknown: a resource's Properties hold an
+        Fn::Transform (AWS::Include or a macro), so its deployed properties are not in the template. Run the
+        baseline on the processed template.
+    >>
+    %module_resources empty
+    <<
+        [IAC-SEC-20, IAC-SEC-27, IAC-SEC-34, IAC-SEC-40, IAC-SEC-47, IAC-SEC-60] Unknown: the template uses a
+        CloudFormation module (a Type ending in ::MODULE), whose resources come from the registry, not the
+        template. Run the baseline on the processed template.
+    >>
+    %intrinsic_properties empty
+    <<
+        [IAC-SEC-20, IAC-SEC-27, IAC-SEC-34, IAC-SEC-40, IAC-SEC-47, IAC-SEC-60] Unknown: a checked resource's whole
+        Properties map is an intrinsic function (Fn::If), so Guard cannot tell which properties deploy.
+    >>
+    %stack_sets empty
+    <<
+        [IAC-SEC-20, IAC-SEC-27, IAC-SEC-34, IAC-SEC-40, IAC-SEC-47, IAC-SEC-60] Unknown: an
+        AWS::CloudFormation::StackSet deploys the template in its TemplateBody or TemplateURL to other
+        accounts and Regions, and Guard does not read that template. Run the baseline on it.
+    >>
+    # No clause for Type-less Resources entries (Fn::ForEach): they need the Transform above, and a
+    # failing clause on such an entry makes Guard's default text reporter abort (exit 101) instead of
+    # reporting. The clauses above test variables, which carry no entry's path.
+}

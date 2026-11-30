@@ -120,6 +120,11 @@ Rules that follow, because the defaults differ by construct and version:
   Manager or Parameter Store. Secrets Manager dynamic references are versionless, and "Updating only the
   secret value in Secrets Manager doesn't automatically cause CloudFormation to retrieve the new value"
   (https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/dynamic-references-secretsmanager.html)
+- The review checks these defaults, and the rest of the app's security, against the shared AWS IaC security
+  catalogue, `${CLAUDE_PLUGIN_ROOT}/skills/iac-security-reviewer/references/security-dimensions.md`, whose
+  rules give the CDK forms, the safe forms and their sources. The project's rules, the specification and the
+  plan choose among safe forms but cannot require an unsafe one: an item or plan line that does is raised
+  with the user, never implemented as written
 
 ## 7. Checks: synth, tests, cdk-nag, template tools
 
@@ -160,6 +165,20 @@ Rules that follow, because the defaults differ by construct and version:
   (https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/cloudformation-validate.html). In a CDK
   app "you don't need to install the validator separately", because the default plugin runs the same checks
   in `cdk synth` (same page)
+- **The plugin's security baseline**: the CloudFormation skill's `rules/security-baseline.guard` (S3 public
+  access block, ingress from anywhere, RDS storage encryption, IMDSv2 on launch templates, retention
+  policies on stateful types) on each synthesised template, nested assemblies included, when cfn-guard is
+  installed, run only through the plugin's `core/scripts/iac-scan.py guard --snapshot <DIR> --stack cdk
+  --assembly change.out` on the assembly attached to the snapshot (never `cfn-guard validate` by hand, which would leave Guard's output to be read
+  as text); `implementing-cloudformation-from-spec/references/security-baseline.md` says how it runs and
+  how its result is read. It reads the template the app synthesised, so a finding is fixed in the construct
+  code, and an unknown (a value from a token Guard cannot judge) is read by hand
+- **The review's Checkov scan**: every review runs the plugin's Checkov gate (`core/scripts/iac-scan.py`,
+  Checkov `>=3.3.19,<3.5`, offline) on the cloud assembly its synthesis attached, never on a synth of its
+  own, and triages each failing check under the catalogue rule `core/scripts/iac_scan_map.json` gives it.
+  A suppression (a `checkov:skip` in template `Metadata`, a cdk-nag acknowledgement) never turns a failing
+  check into a pass: it is judged as a suppression (IAC-SEC-92), so a finding is fixed in the construct
+  code or accepted by the user
 - **`cdk validate`**: the CloudFormation best-practices page says "For CDK projects, `cdk validate` runs
   CloudFormation pre-deployment validation against your synthesised templates", a service-side check; the
   CDK CLI command reference read on 2026-10-16 does not list a `validate` command. Run it only when
@@ -178,6 +197,11 @@ From the Python skill's practices and https://docs.aws.amazon.com/cdk/v2/guide/w
 - Dependencies: "we recommend that you use the == operator to specify exact versions for all dependencies",
   and "Installing a module with `pip install` does not automatically add it to `requirements.txt`". Lock
   files are the project's choice; never edit a lock by hand, regenerate it with the project's tool
+- Known vulnerabilities: every new or changed pin is matched against the public advisory data before
+  approval (`dependency-audit.py check pypi:<name>==<version>`, SKILL.md step 3), and the review's audit
+  reads every requirements and lock file of the app, its Lambda asset directories included, as data. A
+  requirement left as a range names no version it can place, so the review's verification stays
+  incomplete until it is pinned
 - Imports: "import individual classes from top-level `aws_cdk`" or alias it as `cdk`, "Avoid doing both";
   construct libraries with short aliases (`import aws_cdk.aws_s3 as s3`); `lambda_` because `lambda` is a
   keyword
@@ -203,6 +227,10 @@ From the Java skill's build rules and https://docs.aws.amazon.com/cdk/v2/guide/w
   dependencies whenever you build (`mvn compile`) or package (`mvn package`) your project. The CDK Toolkit
   does this automatically every time you run it". So a `pom.xml` dependency edit is the install: it happens
   only in a task the approved plan names
+- Known vulnerabilities: every new or changed coordinate is matched against the public advisory data
+  before approval (`dependency-audit.py check <group:artifact:version>`, SKILL.md step 3); the review's
+  audit has the app's own build tool list the resolved dependencies offline, transitive ones included,
+  with the user's permissions, as the Java review's audit does (threat model TM-74)
 - Props use the builder pattern: `Bucket.Builder.create(this, "Id")...build()`; missing values are
   `null` and are tested before use
 - Tests: JUnit 5 with AssertJ, one behaviour per test, each citing its item ID in its name or Javadoc; the

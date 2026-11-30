@@ -4,8 +4,9 @@
 """core/deps/doctor.py — reports the binary dependencies the plugin's skills need. Never installs.
 
 Detects the platform and the package managers present, then checks each dependency the chosen stacks
-need: present, missing or too old, with the version found, the minimum and where that minimum comes
-from, and for every gap the recipe setup would offer. A version at or above the minimum but below a
+need: present, missing, too old or unsupported (at or above a dependency's exclusive maximum, for a consumer
+that accepts only the releases it was tested against), with the version found, the supported range and where
+its bounds come from, and for every gap the recipe setup would offer. A version at or above the minimum but below a
 dependency's recommended version is reported as a warning and does not change the exit code. Project-local tools (./mvnw, ./gradlew,
 node_modules/.bin/cdk) are reported and preferred; nothing is ever installed into a project.
 
@@ -19,8 +20,8 @@ Usage:
   python3 -I <plugin-root>/core/deps/doctor.py --stack all
   python3 -I <plugin-root>/core/deps/doctor.py --stack java --project ~/src/service --java-major 25
 
-Exit codes: 0 every required dependency is present; 69 a required dependency is missing, too old or
-unusable; 2 invalid arguments; 1 the manifest is invalid.
+Exit codes: 0 every required dependency is present; 69 a required dependency is missing, too old,
+unsupported or unusable; 2 invalid arguments; 1 the manifest is invalid.
 
 Python 3.9 compatible, standard library only.
 """
@@ -52,7 +53,7 @@ def _depslib():
 
 dl = _depslib()
 
-GAP_STATUSES = ("missing", "too-old", "unusable")
+GAP_STATUSES = ("missing", "too-old", "unsupported", "unusable")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -80,7 +81,8 @@ def write_cache(setup: Path, res: dict, args: argparse.Namespace) -> None:
     record = {"schema": 1, "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
               "exit": res["exit"], "stacks": res["stacks"], "review_auth": args.review_auth,
               "platform": res["platform"]["name"], "required_gaps": res["summary"]["required_gaps"],
-              "too_old": res["summary"]["too_old"], "optional_missing": res["summary"]["optional_missing"]}
+              "too_old": res["summary"]["too_old"], "unsupported": res["summary"]["unsupported"],
+              "optional_missing": res["summary"]["optional_missing"]}
     try:
         dl.private_dir(setup)
         tmp = setup / f".{dl.DOCTOR_CACHE}.{os.getpid()}.tmp"
@@ -130,6 +132,7 @@ def report(system: dl.System, args: argparse.Namespace, manifest: dict) -> dict:
         "summary": {
             "required_gaps": required_gaps,
             "too_old": [r["name"] for r in out_rows if r["status"] == "too-old"],
+            "unsupported": [r["name"] for r in out_rows if r["status"] == "unsupported"],
             "below_recommended": [r["name"] for r in out_rows if r.get("warnings")],
             "optional_missing": [r["name"] for r in out_rows if r["level"] != "required" and r["status"] in GAP_STATUSES],
             "project_local": [r["name"] for r in out_rows if r["status"] == "project-local"],
@@ -150,6 +153,12 @@ def offer(manifest: dict, name: str, row: dict, plat: dict, rows: dict, system: 
         return {"action": "not-replaced",
                 "text": f"{name} {row['version']} at {row['path']} is older than {row['minimum']}; setup never "
                         "replaces or downgrades an existing install. Upgrade it through the channel that installed it"}
+    if row["status"] == "unsupported":
+        span = dl.supported_range(row["minimum"], row["maximum_exclusive"])
+        return {"action": "not-replaced",
+                "text": f"{name} {row['version']} at {row['path']} is outside the supported range {span}; setup "
+                        "never replaces or downgrades an existing install. Install a release of that range through "
+                        "the channel that installed it"}
     if row["status"] == "unusable":
         return {"action": "not-replaced",
                 "text": f"{row['path']} is on PATH but does not run; fix or remove it, then run the doctor again"}
@@ -176,7 +185,8 @@ def print_text(res: dict) -> None:
     print()
     for r in res["dependencies"]:
         ver = r["version"] or ""
-        need = f" (needs >= {r['minimum']})" if r["minimum"] else ""
+        span = dl.supported_range(r["minimum"], r.get("maximum_exclusive"))
+        need = f" (needs {span})" if span else ""
         where = f" {r['path']}" if r["path"] else ""
         print(f"{r['status']:<16}{r['name']:<24}{r['level']:<12}{ver}{need}{where}")
         for note in r["notes"]:

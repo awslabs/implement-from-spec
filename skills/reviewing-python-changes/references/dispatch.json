@@ -78,7 +78,8 @@
     }
   ],
   "required_gates": [
-    {"name": "dependency-audit", "script": "core/scripts/dependency-audit.py"}
+    {"name": "dependency-audit", "script": "core/scripts/dependency-audit.py",
+     "register_args": ["--ecosystem", "maven,pypi"]}
   ],
   "runner": {
     "skill": "running-external-review",

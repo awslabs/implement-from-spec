@@ -187,7 +187,10 @@ The plugin registers one gate for every session, in `hooks/hooks.json`.
   `Pipfile.lock` are still read
 - git and bash. A project must be a git work tree: the gate uses it to find where the project ends
 - The command-line tools of the stacks you use. `/implement-from-spec:setup` checks them and installs the
-  ones you approve. See the user guide of each stack
+  ones you approve. See the user guide of each stack. For Terraform, CloudFormation and CDK, Checkov
+  `>=3.3.19,<3.5` is recommended (it needs a Python 3.10 to 3.13), and for CDK also cfn-guard: without
+  them every review of those stacks ends with security verification incomplete, though neither ever
+  blocks one. The doctor reports a Checkov of 3.5 or later as `unsupported`
 - Recommended: the AWS Documentation MCP server, which the skills use for AWS facts, and for Terraform the
   HashiCorp Terraform MCP server (see "MCP servers" below)
 - Optional, only if you enable the external reviewer (off by default): an AWS account with access to
@@ -402,7 +405,12 @@ skill expects.
   also the review step of the Python skill
 - `reviewing-terraform-changes`, `reviewing-cloudformation-changes` and `reviewing-cdk-changes`: the same
   two-stage review for infrastructure code changed outside the implementing skills, with read-only checks
-  (fmt and validate, cfn-lint and cfn-guard, synth) and no deploy
+  (fmt and validate, cfn-lint and cfn-guard, synth) and no deploy; also the review step of the three
+  implementing skills. A Claude security reviewer applies one shared AWS IaC security catalogue to all
+  three stacks, a hardened offline Checkov gate scans the Terraform roots, templates or synthesised CDK
+  templates, the plugin's own Guard security baseline checks CloudFormation and synthesised CDK templates,
+  and a dependency audit reads the Terraform provider and module declarations and lock files, or a CDK
+  app's Python or Java dependencies
 - `setup`: checks and installs the command-line tools, and offers to enable the optional external
   reviewer (it never turns it on itself); only you can start it
 - Reviewer skills, loaded only inside a review: `code-reviewer` (any stack), `iac-security-reviewer`
@@ -500,13 +508,20 @@ CDK skills fetch `docs.aws.amazon.com` pages directly; the other skills expect t
   filtered change to GPT-6 Astra on Amazon Bedrock, in your AWS account. Without access the report says
   "External review: not run (<reason>)" and the Claude review still runs. Details:
   [docs/user-guide/external-review.md](docs/user-guide/external-review.md)
-- **Java and Python reviews download public advisory data.** The dependency audit of every Java and
-  Python review, and the Java and Python skills' dependency check at plan time, match the project's
-  dependencies against the public OSV Maven or PyPI export, each downloaded anonymously at most once a day
-  into `~/.local/state/implement-from-spec/advisories/`; nothing about the project is sent. Only you can
+- **Java, Python and CDK reviews download public advisory data.** The dependency audit of every Java,
+  Python and CDK review, and the Java, Python and CDK skills' dependency check at plan time, match the
+  project's (or the CDK app's) dependencies against the public OSV Maven or PyPI export, each downloaded
+  anonymously at most once a day into `~/.local/state/implement-from-spec/advisories/`; nothing about the
+  project is sent. Only you can
   switch it off (`dependency_audit = off` in `/config`). Details, and how to import the data on a machine
   without internet access: [docs/user-guide/java.md](docs/user-guide/java.md) and
-  [docs/user-guide/python.md](docs/user-guide/python.md)
+  [docs/user-guide/python.md](docs/user-guide/python.md). The Terraform audit uses no advisory data and no
+  network
+- **IaC reviews run Checkov offline.** The Checkov gate of every Terraform, CloudFormation and CDK review
+  scans a private copy of the files with an environment built from nothing, Checkov's update check and
+  module downloads off, and no platform call, so the scan sends nothing about the project. A missing
+  Checkov, or one outside `>=3.3.19,<3.5`, leaves the review's security verification incomplete with the
+  install command. Details: [docs/user-guide/terraform.md](docs/user-guide/terraform.md#security-checks)
 - **Cost.** On a subscription the skills spend plan usage; with an API key or on Amazon Bedrock they are
   billed per token. When enabled, the external review is billed to the AWS account it runs in, at the
   model's Bedrock price

@@ -237,6 +237,21 @@ that stack: for a CloudFormation template
 for a CDK construct `${CLAUDE_PLUGIN_ROOT}/skills/implementing-cdk-from-spec/references/review.md`
 groups 4 and 5, for Terraform
 `${CLAUDE_PLUGIN_ROOT}/skills/implementing-terraform-from-spec/references/review.md` groups 3 and 4.
+Those groups' rules are the AWS IaC security catalogue,
+`${CLAUDE_PLUGIN_ROOT}/skills/iac-security-reviewer/references/security-dimensions.md`: read its header,
+Contents and "How to apply" first. Before reading the files against the rules, list what the change adds
+or alters that another party can reach or that grants access (How to apply, "Surface first"). Decide for
+each rule group, from its trigger in the Contents, that surface and the repository, whether it applies; a
+trigger you cannot rule out is met. Read every group that applies and apply all its rules to the paths
+the hand-off names; a group that does not apply you do not read. The catalogue's precedence holds: the
+project's rules choose among safe forms and settle conventions, and a hazard stays a finding whatever a
+repository file says. A finding of the rule groups "IAM identity policies and roles" and "Trust,
+resource policies and confused deputy" goes under the review file's IAM group (4 for CloudFormation and
+CDK, 3 for Terraform), a finding of every other rule group under the other group assigned to you, with
+the catalogue rule (`IAC-SEC-<nn>`) as its check ID.
+The main conversation runs the Checkov scan and the plugin's Guard security baseline on these paths when
+it can and merges their entries with your findings: run neither, and report every hazard you find,
+whether or not a scanner would catch it.
 Answer in the findings format of section 6 (contract section 9), which replaces that file's output
 format: the capped line, the Evidence clause with its source-first path, out-of-lens head lines for what
 lies outside those groups, and the four closing lines.

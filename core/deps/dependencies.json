@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "checked": "2026-10-16",
-  "about": "The binary dependencies of the implement-from-spec skills: what needs each one and when, how to detect it, the minimum version and where that minimum comes from, and per-platform install recipes read from each vendor's documentation on the checked date. Read only by doctor.py and install.py. Steps are argument arrays; manual steps are printed for the user and never executed; {placeholders} are expanded by depslib.platform_variables.",
+  "about": "The binary dependencies of the implement-from-spec skills: what needs each one and when, how to detect it, the minimum version and where that minimum comes from (and, for a consumer that accepts only the releases it was tested against, an exclusive maximum_exclusive version with its source), and per-platform install recipes read from each vendor's documentation on the checked date. Read only by doctor.py and install.py. Steps are argument arrays; manual steps are printed for the user and never executed; {placeholders} are expanded by depslib.platform_variables.",
   "stacks": {
     "terraform": ["implementing-terraform-from-spec"],
     "cdk": ["implementing-cdk-from-spec"],
@@ -530,25 +530,32 @@
       }
     },
     "checkov": {
-      "purpose": "Checkov, a policy scanner for infrastructure code",
+      "purpose": "Checkov, a policy scanner for infrastructure code: the security scan gate of the Terraform, CloudFormation and CDK reviews (core/scripts/iac-scan.py), which accepts Checkov >=3.3.19,<3.5 only",
       "needed_by": [
-        {"stack": "terraform", "skill": "implementing-terraform-from-spec", "level": "optional", "when": "projects whose CI runs Checkov"},
-        {"stack": "cloudformation", "skill": "implementing-cloudformation-from-spec", "level": "optional", "when": "projects that adopt Checkov"}
+        {"stack": "terraform", "skill": "implementing-terraform-from-spec", "level": "optional", "when": "recommended: a complete security verification of every Terraform review and implementation needs it; without it, or outside >=3.3.19,<3.5, the Checkov gate reports not run and security verification stays incomplete (never a blocked review)"},
+        {"stack": "cloudformation", "skill": "implementing-cloudformation-from-spec", "level": "optional", "when": "recommended: a complete security verification of every CloudFormation review and implementation needs it; without it, or outside >=3.3.19,<3.5, the Checkov gate reports not run and security verification stays incomplete (never a blocked review)"},
+        {"stack": "cdk", "skill": "implementing-cdk-from-spec", "level": "optional", "when": "recommended: a complete security verification of every CDK review and implementation needs it (it scans the synthesised cloud assembly); without it, or outside >=3.3.19,<3.5, the Checkov gate reports not run and security verification stays incomplete (never a blocked review)"}
       ],
-      "detect": {"command": ["checkov", "--version"], "version_regex": "^(\\d+\\.\\d+\\.\\d+)\\s*$"},
+      "detect": {"command": ["checkov", "--version"], "version_regex": "^(\\d+\\.\\d+\\.\\d+)\\s*$",
+        "env": {"CKV_SKIP_PACKAGE_UPDATE_CHECK": "true"}},
+      "minimum": {"version": "3.3.19", "source": "the plugin's supported range >=3.3.19,<3.5 (SUPPORTED_RANGE in core/scripts/iac-scan.py): the versions whose configuration discovery, environment, network calls, exit codes and JSON output the scan gate was built and tested against; a new minor release is accepted only after the real-tool tests pass on it. The doctor reports a release below it as too-old and one at or above maximum_exclusive as unsupported; the gate refuses both itself, with the install remedy. Checkov needs Python 3.10 to 3.13 (https://pypi.org/pypi/checkov/3.4.11/json, read 2026-11-27: Requires-Python >=3.10, classifiers Python 3.10, 3.11, 3.12 and 3.13)"},
+      "maximum_exclusive": {"version": "3.5", "source": "the upper bound of the plugin's supported range >=3.3.19,<3.5 (SUPPORTED_RANGE in core/scripts/iac-scan.py): a later minor release is untested against the scan gate until the real-tool tests pass on it, and the gate reports it not run"},
       "verify": ["checkov", "--version"],
       "windows": "Use WSL2 and follow the Linux recipe there",
       "recipes": {
         "any": [
           {"id": "uv-tool", "label": "official", "admin": false, "scope": "user", "requires": ["uv"],
            "source": "https://www.checkov.io/2.Basics/Installing%20Checkov.html",
-           "integrity": {"method": "package-manager", "detail": "the PyPI package over HTTPS, installed by uv into its own environment (the docs show pip; the isolated install is this plugin's choice); the latest release on purpose: setup installs only the tool the user names, after the user approves the dry run by its digest, so the user gets the vendor's current fixes, and a pin would go stale between plugin releases"},
-           "steps": [{"kind": "run", "argv": ["uv", "tool", "install", "checkov"]}],
+           "integrity": {"method": "package-manager", "detail": "the PyPI package over HTTPS, installed by uv into its own environment (the docs show pip; the isolated install is this plugin's choice). --python requests the 3.10 to 3.13 range Checkov supports: uv tool install ignores a package's requires-python and uses the Python its discovery finds unless --python asks for a version (https://docs.astral.sh/uv/concepts/tools/, read 2026-11-27), and with a range it uses a system Python in that range, else downloads a uv-managed CPython (https://docs.astral.sh/uv/concepts/python-versions/, read 2026-11-27). The newest release inside the plugin's supported range on purpose: the scan gate accepts no other, and inside the range the user gets the vendor's current fixes"},
+           "steps": [
+             {"kind": "run", "argv": ["uv", "tool", "install", "--python", ">=3.10,<3.14", "checkov>=3.3.19,<3.5"]},
+             {"kind": "note", "text": "when no Python 3.10 to 3.13 was on the system, uv downloaded a managed CPython for Checkov; uv python list --only-installed shows it and uv python uninstall removes it once no tool uses it"}
+           ],
            "uninstall": [{"kind": "run", "argv": ["uv", "tool", "uninstall", "checkov"]}]},
           {"id": "pipx", "label": "official", "admin": false, "scope": "user", "requires": ["pipx"],
            "source": "https://www.checkov.io/2.Basics/Installing%20Checkov.html",
-           "integrity": {"method": "package-manager", "detail": "the PyPI package over HTTPS, installed by pipx into its own environment; the latest release on purpose: setup installs only the tool the user names, after the user approves the dry run by its digest, so the user gets the vendor's current fixes, and a pin would go stale between plugin releases"},
-           "steps": [{"kind": "run", "argv": ["pipx", "install", "checkov"]}],
+           "integrity": {"method": "package-manager", "detail": "the PyPI package over HTTPS, installed by pipx into its own environment on the Python pipx runs on; on a Python older than 3.10 no release of the supported range resolves and the install stops (pipx install --python names another interpreter); the newest release inside the plugin's supported range on purpose: the scan gate accepts no other, and inside the range the user gets the vendor's current fixes"},
+           "steps": [{"kind": "run", "argv": ["pipx", "install", "checkov>=3.3.19,<3.5"]}],
            "uninstall": [{"kind": "run", "argv": ["pipx", "uninstall", "checkov"]}]}
         ]
       }
@@ -583,7 +590,8 @@
     "cfn-guard": {
       "purpose": "AWS CloudFormation Guard, the policy-as-code checker",
       "needed_by": [
-        {"stack": "cloudformation", "skill": "implementing-cloudformation-from-spec", "level": "required", "when": "cfn-guard validate and the rules' own tests"}
+        {"stack": "cloudformation", "skill": "implementing-cloudformation-from-spec", "level": "required", "when": "cfn-guard validate and the rules' own tests"},
+        {"stack": "cdk", "skill": "implementing-cdk-from-spec", "level": "optional", "when": "for the Guard security baseline on synthesised templates; without it security verification is incomplete"}
       ],
       "detect": {"command": ["cfn-guard", "--version"], "version_regex": "^cfn-guard (\\d+\\.\\d+\\.\\d+)"},
       "verify": ["cfn-guard", "--version"],

@@ -21,7 +21,7 @@
         {"file": "references/reviewer-briefs.md", "section": "Terraform security reviewer"},
         {"file": "references/standalone-review.md", "section": "3. Check groups without a plan or specification"}
       ],
-      "assign": "groups 3 (IAM) and 4 (Exposure and data protection) of review.md"
+      "assign": "groups 3 (IAM) and 4 (Exposure and data protection) of review.md, through every rule group of the shared catalogue skills/iac-security-reviewer/references/security-dimensions.md whose trigger in its Contents the change or the repository meets (a trigger you cannot rule out is met), on the Terraform files of the change; a group whose trigger is not met is unread and reported not applicable with the reason. The catalogue's IAM identity policies and roles and Trust, resource policies and confused deputy groups report under group 3, every other catalogue group under group 4. Every catalogue group appears on the Groups line with its outcome, and one left unsure or needing runtime verification also on the Could not complete line. You own the security consequence of a defect that a check of references/review-dimensions.md describes; a defect outside security that you notice is an out-of-lens head line only, naming the group that owns it"
     },
     {
       "name": "iac-security-reviewer",
@@ -33,8 +33,13 @@
         {"file": "references/reviewer-briefs.md", "section": "CloudFormation or CDK security hand-off"},
         {"file": "references/standalone-review.md", "section": "3. Check groups without a plan or specification"}
       ],
-      "assign": "groups 4 (IAM) and 5 (Secrets and data exposure) of the CloudFormation review.md (templates) or the CDK review.md (CDK code), on the paths the hand-off reason names"
+      "assign": "groups 4 (IAM) and 5 (Secrets and data exposure) of the CloudFormation review.md (templates) or the CDK review.md (CDK code), on the paths the hand-off reason names, through the AWS IaC security catalogue skills/iac-security-reviewer/references/security-dimensions.md: every rule group whose trigger in its Contents those paths or the code they reach meet (a trigger you cannot rule out is met); findings of the rule groups IAM identity policies and roles and Trust, resource policies and confused deputy go under group 4, those of every other rule group under group 5; a rule group whose trigger is not met is unread and reported not applicable with the reason. Every rule group appears on the Groups line with its outcome, and one left unsure or needing runtime verification also on the Could not complete line"
     }
+  ],
+  "required_gates": [
+    {"name": "dependency-audit", "script": "core/scripts/dependency-audit.py",
+     "register_args": ["--ecosystem", "terraform"]},
+    {"name": "checkov", "script": "core/scripts/iac-scan.py"}
   ],
   "runner": {
     "skill": "running-external-review",

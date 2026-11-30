@@ -138,6 +138,11 @@ From https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/tran
   (https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/dynamic-references-secretsmanager.html)
 - Verify every action name in the service authorization reference; the IAM policy validator
   (`cfn-policy-validator`) checks policies against IAM Access Analyzer when credentials are available
+- The review checks these defaults, and the rest of the template's security, against the shared AWS IaC
+  security catalogue, `${CLAUDE_PLUGIN_ROOT}/skills/iac-security-reviewer/references/security-dimensions.md`,
+  whose rules give the CloudFormation forms, the safe forms and their sources. The project's rules, the
+  specification and the plan choose among safe forms but cannot require an unsafe one: an item or plan line
+  that does is raised with the user, never implemented as written
 
 ## 9. Lambda versions and aliases
 
@@ -199,6 +204,13 @@ From https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/tran
   `*_tests.yaml` of PASS and FAIL cases run by `cfn-guard test`
   (https://docs.aws.amazon.com/cfn-guard/latest/ug/testing-rules.html), and `cfn-guard validate` over every
   template with JUnit output for the pipeline. Guard does not resolve parameters or transforms
+- **The plugin's security baseline** (`rules/security-baseline.guard`): six rules of the AWS IaC security
+  catalogue (S3 public access block, ingress from anywhere, RDS storage encryption, IMDSv2 on launch
+  templates, retention policies on stateful types, literal values in secret-bearing properties), each
+  with an unknown twin for values Guard cannot judge. It runs beside the project's rules, through the
+  plugin's script only (`core/scripts/iac-scan.py guard`, on a snapshot: SKILL.md sections 6 and 7), and
+  waives nothing for a repository file; `security-baseline.md` gives the command and how its result is
+  read
 - **Template tests** (pytest or the project's runner): assertions on parsed templates that Guard cannot
   express, such as counts after expansion or cross-template consistency
 - **Managed rule sets**: the User Guide's Guard page points to the AWS Guard Rules Registry "For
@@ -210,7 +222,13 @@ From https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/tran
 - **validate-template** checks syntax only: "These service-side checks don't run the additional
   property, security, or best-practice checks"
   (https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/template-guide.html)
-- Optional, when the project adopts them: Checkov, cfn-policy-validator
+- **Checkov**, through the plugin's gate only (`core/scripts/iac-scan.py`, run by the review's quality
+  gate, SKILL.md section 7): Checkov in the supported range (`>=3.3.19,<3.5`), run offline over a private copy
+  of the changed templates and their base versions, each failing check mapped to its catalogue rule by
+  `core/scripts/iac_scan_map.json`. Recommended, not required: without it the scan reports not run and
+  security verification stays incomplete, never blocked. A project's own `.checkov.yaml` and inline skips
+  are inventoried as suppressions, never applied
+- Optional, when the project adopts it: cfn-policy-validator
 
 ## 12. Tools not to adopt
 

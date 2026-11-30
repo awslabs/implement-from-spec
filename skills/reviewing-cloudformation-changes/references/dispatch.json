@@ -10,7 +10,7 @@
         {"file": "references/reviewer-briefs.md", "section": "Code reviewer"},
         {"file": "references/standalone-review.md", "section": "3. Check groups without a plan or specification"}
       ],
-      "assign": "groups 1 to 3 and 6 to 8 of review.md"
+      "assign": "groups 1 to 3 and 6 to 8 of review.md; inside group 2 (Data safety) also the retention and deletion rules IAC-SEC-34 to IAC-SEC-38 of the AWS IaC security catalogue (skills/iac-security-reviewer/references/security-dimensions.md, group Data stores and recovery), with the catalogue rule as the shared ID beside the CFN-UPD check"
     },
     {
       "name": "iac-security-reviewer",
@@ -21,7 +21,7 @@
         {"file": "references/reviewer-briefs.md", "section": "IaC security reviewer"},
         {"file": "references/standalone-review.md", "section": "3. Check groups without a plan or specification"}
       ],
-      "assign": "groups 4 (IAM) and 5 (Secrets and data exposure) of review.md"
+      "assign": "groups 4 (IAM) and 5 (Secrets and data exposure) of review.md, through the AWS IaC security catalogue skills/iac-security-reviewer/references/security-dimensions.md: every rule group whose trigger in its Contents the change or the templates it reaches meet (a trigger you cannot rule out is met), on the templates, parameter files, Guard and lint configuration and pipeline files of the change; findings of the rule groups IAM identity policies and roles and Trust, resource policies and confused deputy go under group 4, those of every other rule group under group 5; a rule group whose trigger is not met is unread and reported not applicable with the reason. Every rule group appears on the Groups line with its outcome, and one left unsure or needing runtime verification also on the Could not complete line. You own the security consequence of a defect for every file of the change, the one a CFN- check of review-dimensions.md describes included"
     },
     {
       "name": "reviewing-terraform-security",
@@ -33,8 +33,12 @@
         {"file": "references/reviewer-briefs.md", "section": "Terraform security hand-off"},
         {"file": "references/standalone-review.md", "section": "3. Check groups without a plan or specification"}
       ],
-      "assign": "groups 3 (IAM) and 4 (Exposure and data protection) of the Terraform review.md, on the paths the hand-off reason names"
+      "assign": "groups 3 (IAM) and 4 (Exposure and data protection) of the Terraform review.md, on the paths the hand-off reason names, through the AWS IaC security catalogue skills/iac-security-reviewer/references/security-dimensions.md: every rule group whose trigger in its Contents those paths or the code they reach meet (a trigger you cannot rule out is met); findings of the rule groups IAM identity policies and roles and Trust, resource policies and confused deputy go under group 3, those of every other rule group under group 4; a rule group whose trigger is not met is unread and reported not applicable with the reason. Every rule group appears on the Groups line with its outcome, and one left unsure or needing runtime verification also on the Could not complete line"
     }
+  ],
+  "required_gates": [
+    {"name": "checkov", "script": "core/scripts/iac-scan.py"},
+    {"name": "guard-security-baseline", "script": "core/scripts/iac-scan.py"}
   ],
   "runner": {
     "skill": "running-external-review",

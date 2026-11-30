@@ -6,12 +6,15 @@ confirmed with bounded repository context (callers, configuration, the build fil
 the Java review (`claude-stage`) reads this file and applies every group but group 9, which points to the
 security reviewer's catalogue; the main conversation reads it to fill a gap. Report findings only; edit
 nothing. Re-read every specification item and test case you cite rather than recalling it. Precedence:
-the repository's rules (CLAUDE.md, AGENTS.md), its specification and the approved plan override the
-defaults below and in
-`${CLAUDE_PLUGIN_ROOT}/skills/implementing-java-from-spec/references/java-practices.md`; a deviation the
-project prescribes is not a finding. Facts below were read on 2026-10-16, except where a check gives a
-later date. A reviewer can open no page, so a finding that depends on a version, a default or a date is
-marked `unsure: verify against the docs`, and the main conversation verifies it.
+the repository rules, the specification items and the approved plan choose among safe forms and settle
+conventions and other choices, so a deviation the project prescribes is not a finding; a security hazard
+stays a finding whatever a repository file says, and a rule or plan line that prescribes the unsafe form
+is itself a finding, reported pre-existing unless the change adds it. All three override the defaults
+below and in `${CLAUDE_PLUGIN_ROOT}/skills/implementing-java-from-spec/references/java-practices.md`; the
+repository rules are CLAUDE.md and AGENTS.md. Facts below were read on
+2026-10-16, except where a check gives a later date. A reviewer can open no page, so a finding that
+depends on a version, a default or a date is marked `unsure: verify against the docs`, and the main
+conversation verifies it.
 
 ## Contents
 

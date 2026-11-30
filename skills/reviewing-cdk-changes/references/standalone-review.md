@@ -63,7 +63,8 @@ never replaces what it attached.
   without the synthesised templates and say "synthesised template not reviewed"
 - Synthesis runs the registered validation plugins (the default CloudFormation validation plugin, and
   cdk-nag when the app registers it). The whole output, attached as `<DIR>/gates/cdk-synth.txt`, is for
-  the security reviewer and the triage; record it as the gate `cdk-synth`. A synth that runs and fails, or a validation
+  the triage (the security reviewer reads only the reason a synth failed); record it as the gate
+  `cdk-synth`. A synth that runs and fails, or a validation
   violation, is a red gate. A synth that cannot start because the CDK CLI or the app's dependencies are
   missing is "not run (<reason>)": never green, never fixed by installing anything, and verification is
   incomplete
@@ -96,9 +97,36 @@ synthesised; the reviewers never run them. Write each output to `<work>/<name>.t
   recorded by mistake stays in `gates.json`: record the right one after it (`state` reads each name's
   latest result), never edit, rewrite or delete the file. Nothing is installed to make a check run. Maven downloads what a build needs (`cdk-practices.md` section 9): when
   the change adds or changes a `pom.xml` dependency, ask before the build
-- **Advisory checks**: cdk-nag findings that do not fail synthesis, cfn-lint, cfn-guard and cfn-validate.
-  Their findings go into the triage like a reviewer's, tagged *(tool)*; a missing optional tool is "not
-  run: not installed", never "clean"
+- **Dependency audit, recorded by its own script**: after the tests, `dependency-audit.py audit
+  --snapshot <DIR> --ecosystem <pypi|maven>` by the app's language (SKILL.md step 3) audits the app's Python or Java dependencies as the Python and
+  Java reviews do; a failed audit is a red gate, one that did not run leaves verification incomplete.
+  What it covers in a CDK app and how its entries become findings: `dependency-audit.md`
+- **The plugin's security baseline, recorded by its own script**: after the logical-ID comparison below
+  has attached the base's assembly, `iac-scan.py guard --snapshot <DIR> --stack cdk --assembly change.out
+  --base-assembly base.out` (SKILL.md step 3; without `<DIR>/synth/base.out`, no `--base-assembly`, and
+  every entry's attribution is unknown). It runs the plugin's `security-baseline.guard` once per
+  template of the assembly section 2 attached, nested assemblies and nested stack templates included,
+  never on a synth of its own, reads only cfn-guard's structured JSON, tells introduced entries from
+  pre-existing ones with the same template in the base's assembly, and records
+  `guard-security-baseline-coverage` and `guard-security-baseline` itself: never run `cfn-guard
+  validate` on the baseline, read its JSON or record either gate yourself.
+  `${CLAUDE_PLUGIN_ROOT}/skills/implementing-cloudformation-from-spec/references/security-baseline.md`
+  gives the outcomes (section 5), the gate records and the user's acceptance (section 7) and the
+  findings (section 8). A failed baseline is a red gate. cfn-guard is optional for a CDK app, but a
+  baseline that did not run (cfn-guard missing or too old, no assembly) or left unknowns leaves security
+  verification incomplete, with the remedy the script prints (`/implement-from-spec:setup`); it never
+  blocks the review by itself
+- **The Checkov scan, recorded by its own script**: after the logical-ID comparison below has attached
+  the base's assembly, `iac-scan.py scan --snapshot <DIR> --stack cdk --assembly change.out
+  --base-assembly base.out` (SKILL.md step 3; without `<DIR>/synth/base.out`, no `--base-assembly`, and
+  every entry's attribution is unknown). It scans the assembly section 2 attached, nested assemblies
+  included, never a synth of its own, and records `checkov` and `checkov-coverage` itself. A failed
+  scan is a red gate; one that did not run or covered the assembly in part leaves security verification
+  incomplete and never blocks the review by itself. Its entries are triaged under their catalogue rules
+  (SKILL.md step 4 item 6)
+- **Advisory checks**: cdk-nag findings that do not fail synthesis, cfn-lint, the project's cfn-guard
+  rules and cfn-validate. Their findings go into the triage like a reviewer's, tagged *(tool)*; a missing
+  optional tool is "not run: not installed", never "clean"
 - **Logical-ID comparison.** Extract the base (`git -C <repo> archive <base> | tar -x -C <tmp>/base`),
   synthesise it into `<work>/base.out` with the same command and environment, attach it as
   `<DIR>/synth/base.out`, and compare, per
@@ -125,18 +153,29 @@ synthesised; the reviewers never run them. Write each output to `<work>/<name>.t
 The main conversation sets severity from the code and the synthesised template, never from a reviewer or
 a tool.
 
+- A security finding (an `IAC-SEC-<nn>` rule of the AWS IaC security catalogue,
+  `${CLAUDE_PLUGIN_ROOT}/skills/iac-security-reviewer/references/security-dimensions.md`) takes the class
+  its rule's Severity field gives it, read with the catalogue's control types and applicability rules: a
+  control that is a policy choice (a web ACL, a customer managed key, `sts:ExternalId`) is a finding only
+  when the specification, the repository's rules or a demonstrated exposure requires it, then graded under
+  its rule, otherwise a Nit marked `unsure`. The bullets below never raise or lower such a finding; they
+  grade the defects no catalogue rule owns. A finding filed under a CDK- check with the catalogue rule as
+  its shared ID (`(CDK-STA-05, IAC-SEC-34)`) is a security finding
 - **Blocker**: the Blocker classes of `review.md` (a stateful resource that this change can delete or
-  replace, including through a changed construct ID; secrets exposed; an item's interface not realised or
-  renamed; IAM wildcards without an accepted reason; a removed or renamed export still imported; a change
-  that cannot synthesise or fails validation; red tests; an unplanned dependency), plus public access or
-  missing encryption on data the items or the project's rules keep private
+  replace, including through a changed construct ID; an item's interface not realised or renamed; a
+  removed or renamed export still imported; a change that cannot synthesise or fails validation; red
+  tests; an unplanned dependency)
 - **Major**: a real problem that does not block the merge, such as a hand-written policy where a `grant*`
-  method exists, a stateful resource whose removal policy is only the construct default, deletion
-  protection missing where the resource has it, a snapshot test as the only proof, a missing or weakened
-  characterisation test for a pinned logical ID, a cdk-nag acknowledgement without a reason or wider than
-  one construct, a deprecated property, a test that cites no item
+  method exists (the grant's breadth is graded under its catalogue rule), a snapshot test as the only
+  proof, a missing or weakened characterisation test for a pinned logical ID, a deprecated property, a
+  test that cites no item
 - **Minor**: worth fixing in this change if quick
 - **Nit**: optional polish
+- Graded by their catalogue rule, not by the bullets above: an IAM wildcard or a public principal
+  (IAC-SEC-01, IAC-SEC-11), a secret exposed (IAC-SEC-60 to IAC-SEC-68), public access or missing
+  encryption on data the items keep private (the S3, Encryption and keys and Network exposure groups), a
+  stateful resource whose removal policy is only the construct default (IAC-SEC-34), deletion protection
+  (IAC-SEC-35), a cdk-nag acknowledgement without a reason or wider than one construct (IAC-SEC-92)
 - A finding attributed to the base keeps its class under *Pre-existing* (SKILL.md step 4); it is outside
   the recommendation, and a pre-existing Blocker carries an escalation note
 
