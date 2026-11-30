@@ -260,7 +260,8 @@ by itself. To complete it:
   on it): run `/implement-from-spec:setup terraform` and approve the Checkov line. Its recipes come from
   [`core/deps/dependencies.json`](../../core/deps/dependencies.json): `uv tool install --python
   ">=3.10,<3.14" "checkov>=3.3.19,<3.5"`, or `pipx install "checkov>=3.3.19,<3.5"` on a Python 3.10 to
-  3.13. Then review again. When the line reads `checkov disabled by IFS_IAC_SCAN_CHECKOV=off`, unset the
+  3.13. The range is a tested compatibility window, not a pin: the gate checks the installed version on
+  every run and refuses one outside it; `checkov --version` shows which release you have. Then review again. When the line reads `checkov disabled by IFS_IAC_SCAN_CHECKOV=off`, unset the
   variable
 - Coverage partial: the report names each reason. A local module outside the repository is not scanned;
   move it inside the repository, or the root stays partly covered. A declaration the audit cannot read

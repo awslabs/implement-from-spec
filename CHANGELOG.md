@@ -3,7 +3,7 @@
 Versions follow semantic versioning: a major version changes the gate's approval grammar or the
 specification input formats, a minor version adds a stack or a check, a patch fixes or updates facts.
 
-## Unreleased
+## 0.5.0 — 2026-11-30
 
 ### Added
 
@@ -281,6 +281,10 @@ specification input formats, a minor version adds a stack or a check, a patch fi
 
 ### Security
 
+- A file under review whose name looks like a command-line option (for example `--external-review=command`)
+  is passed to the external-review step as `./<name>`, so it is read as a file and can no longer switch
+  the external review on or choose its command; the reviewing skills' fix-round `--files` instructions
+  follow the same rule. Earlier releases are affected
 - Checkov is treated as a tool that reads hostile input: configuration files and external checks the
   repository could plant are never loaded, the scanner reaches no network, its environment and home
   directory are private and empty, the scan tree holds only the change's regular files, and every
