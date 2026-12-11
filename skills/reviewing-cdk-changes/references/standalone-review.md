@@ -69,12 +69,14 @@ never replaces what it attached.
   missing is "not run (<reason>)": never green, never fixed by installing anything, and verification is
   incomplete
 - For committed changes, synthesise `<b>`, not the working tree: extract it with
-  `git -C <repo> archive <b> | tar -x -C <tmp>/b` (`<tmp>` a new `mktemp -d` directory) and synthesise
-  there with the same `--output`
+  `git -C <repo> archive --output=<tmp>/b.tar <b>` and `tar -x -f <tmp>/b.tar -C <tmp>/b` (`<tmp>` the
+  `dir` of a new `python3 -I "${CLAUDE_PLUGIN_ROOT}/core/scripts/tf-scratch.py" new --slug <slug>-synth --subdir b --subdir w`)
+  and synthesise there with the same `--output`
 - A synth that writes in the repository (bytecode, an unignored build directory) changes the candidate,
   and `record-gate` refuses its result with exit 3. Synthesise from a copy of the tree instead
-  (`tar -C <repo> --exclude ./cdk.out --exclude ./.git -cf - . | tar -C <tmp>/w -xf -`) and say so in
-  the report line
+  (`tar -C <repo> --exclude ./cdk.out --exclude ./.git -cf <tmp>/w.tar .`, then `tar -x -f <tmp>/w.tar -C
+  <tmp>/w`; through a file, never a pipe, which Windows PowerShell 5.1 does not pass as bytes) and say so
+  in the report line
 
 ## 3. Read-only checks (the quality gate)
 

@@ -283,7 +283,7 @@ fi
 http_code=""
 resp_body=""
 
-# Eval stub switch (skill-upgrade plan WP5): when BEDROCK_GPT_STUB is set, print that file instead of
+# Eval stub switch: when BEDROCK_GPT_STUB is set, print that file instead of
 # calling the endpoint. A set-but-missing file is an error; there is never a fallback to the live call.
 # BEDROCK_GPT_STUB_RECORD (optional) receives the prompt: a directory gets one file per call, any
 # other path is overwritten. Optional first-line directives (see --help) add a delay, a simulated

@@ -6,18 +6,19 @@
 Owner: the implement-from-spec plugin; this file lives in the plugin's core/gate/ directory. Standard
 library only (Python 3.9+, the python3 macOS ships). It runs on every tool call through the plugin's one
 PreToolUse hook, core/gate/ifs-pretool.py (matcher "*", onFailure "block"), which calls main() in-process; a
-crash of this check denies the call there. glob, shlex and tempfile are imported where they are needed, so
-the checks most calls take load only json, re and the modules imported below.
+crash of this check denies the call there. glob and shlex are imported where they are needed, and so is the
+plugin's platform layer (core/platform: the state lock, private directories and atomic writes, which differ between
+POSIX hosts and native Windows), so the checks most calls take load only json, re and the modules imported below.
 
 Registration. A Skill call made inside a subagent (the payload carries `agent_id`) that loads one of the
 reviewer skills (REVIEWER_SKILLS, as `implement-from-spec:<name>` or the bare `<name>`) records the agent
 and its role in <state>/review-isolation/<session_id>.json, written atomically under an exclusive lock on a
 sidecar lock file. <state> is $CLAUDE_PLUGIN_DATA when set, else $XDG_STATE_HOME/implement-from-spec, else
-~/.local/state/implement-from-spec. The agent and its role are first added to the session's activation
-record, ~/.local/state/implement-from-spec/active/review-<session_id>.json (core/gate/ifs_paths.py
-review_marker_file; HOME alone locates it): a reviewer the record names but the state file no longer does
-(the state was removed, damaged and reset, or moved with CLAUDE_PLUGIN_DATA or XDG_STATE_HOME) has every call
-denied, so the isolation is never lifted by losing the state. In a gated session the approval gate also
+~/.local/state/implement-from-spec (core/gate/ifs_paths.py plugin_state_root). The agent and its role are
+first added to the session's activation record, ~/.local/state/implement-from-spec/active/review-<session_id>.json
+(core/gate/ifs_paths.py review_marker_file; HOME alone locates it): a reviewer the record names but the state file
+no longer does (the state was removed, damaged and reset, or moved with CLAUDE_PLUGIN_DATA or XDG_STATE_HOME) has
+every call denied, so the isolation is never lifted by losing the state. In a gated session the approval gate also
 protects both directories from tool calls (ifs_paths.state_write_roots). The registering call itself goes
 ahead (no output). When the record or the state cannot be written, the Skill call is denied: a reviewer never
 runs unregistered. The main conversation (no
@@ -31,7 +32,9 @@ the session's state file):
     tools in REVIEWER_TOOLS that touch no file and start nothing (TodoWrite and its successors TaskCreate,
     TaskGet, TaskList and TaskUpdate, ToolSearch, SubagentHandback). Any other tool is denied, including one
     Claude Code adds later: Write, Edit, MultiEdit, NotebookEdit, WebFetch, WebSearch, Agent, Task, every
-    mcp__* tool, the other shells and schedulers, and any further Skill call. (Until 2026-11-12 this was a
+    mcp__* tool, the other shells (Claude Code's PowerShell tool on Windows included: the Bash allowlist below
+    is a POSIX-shell analysis and says nothing about a PowerShell command) and schedulers, and any further
+    Skill call. (Until 2026-11-12 this was a
     denylist, so a tool it did not name was allowed.)
   - Read, Grep and Glob outside the allowed roots (the git top level of the payload's cwd, the plugin
     root, <state>/review-snapshots under both of review-snapshot.py's default roots, snapshot_roots) or on
@@ -61,6 +64,9 @@ the session's state file):
     denied (until 2026-11-12 grep and rg had a short denylist, and sort, wc, file, diff and find until the
     seventh round of the PR 1 security work). diff compares two directories only with --no-dereference, and
     for a directory and a file checks the file it reads in the directory (check_diff); ls takes no -L
+  - On Windows, a drive-relative path ("C:x", a bare "C:"; DRIVE_RELATIVE_RE) as a Read, Grep or Glob path, a Glob
+    pattern, any Bash word after the program name (as the shell hands it over: an unquoted C:\\x is C:x) or an
+    option's path value, because Windows reads it from that drive's own current directory
 
 Failure policy. Every decision is JSON on stdout with exit 0. On an internal error the hook denies when the
 caller is (or, from a state file it cannot parse, may be) a registered reviewer, and prints nothing for
@@ -111,7 +117,6 @@ if sys.path and os.path.realpath(sys.path[0] or os.getcwd()) == os.path.dirname(
     del sys.path[0]
 
 import contextlib  # noqa: E402 - after the sys.path guard above
-import fcntl  # noqa: E402
 import json  # noqa: E402
 import re  # noqa: E402
 import time  # noqa: E402
@@ -143,6 +148,13 @@ GLOB_CHARS = set("*?[")
 GLOB_LIMIT = 500
 CONTROL_RE = re.compile("[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069\u200e\u200f\u061c]")
 NAME_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\+?=")
+# A drive-relative path: a drive letter and a colon not followed by a separator ("C:x", "C:..\x", a bare "C:").
+# Windows reads it from the current directory of that drive, which the process keeps per drive and which need not be
+# the working directory a relative path is joined to here; and Git Bash, removing the backslashes of an unquoted
+# C:\x, hands the program the word C:x. On Windows such a word or path is refused rather than guessed, as the
+# approval gate's winpaths.check_spelling refuses it. On POSIX "C:x" is an ordinary relative name and is checked as one.
+DRIVE_RELATIVE_RE = re.compile(r"^[A-Za-z]:(?![\\/])")
+WINDOWS = sys.platform == "win32"
 
 
 class Deny(Exception):
@@ -177,6 +189,15 @@ def load_paths():
     return mod
 
 
+def load_platform(concern=None):
+    """core/platform (or its public module `concern`), loaded through ifs_paths.platform, the loader the gate and
+    the dispatcher use: this plugin's own copy under the name core.platform, every module compiled from source,
+    never through sys.path (which must not hold core/: its platform/ would shadow the standard library's platform
+    module). One loader means one copy in-process; a core.platform loaded from another directory is refused
+    (ImportError), and the callers fail closed."""
+    return load_paths().platform(concern)
+
+
 def state_root():
     return load_paths().plugin_state_root()
 
@@ -206,12 +227,33 @@ def state_path(session_id):
     return load_paths().isolation_state_file(session_id)
 
 
+# A record the hook reads without the lock may be being replaced: on Windows an open() that meets the moment the
+# writer's rename puts the new file in place fails with access denied, where POSIX
+# rename(2) leaves the old or the new file readable throughout. Such a read is tried again for at most this long;
+# a lasting denial (another user's file, a changed access-control list) still raises after it.
+RECORD_OPEN_WAIT_SECONDS = 2.0
+
+
+def open_record(path, **kwargs):
+    """open(path, "r", **kwargs) for a record read without the lock (RECORD_OPEN_WAIT_SECONDS above)."""
+    if sys.platform != "win32":
+        return open(path, **kwargs)
+    limit = time.monotonic() + RECORD_OPEN_WAIT_SECONDS
+    while True:
+        try:
+            return open(path, **kwargs)
+        except PermissionError:
+            if time.monotonic() > limit:
+                raise
+        time.sleep(0.01)
+
+
 def read_state(session_id):
     """The session's state, {} when it has none. A state file that exists, or cannot be checked, but does not
     open or parse raises (a dangling symlink in its place included: ifs_paths.may_exist)."""
     path = state_path(session_id)
     try:
-        with open(path, encoding="utf-8") as fh:
+        with open_record(path, encoding="utf-8") as fh:
             state = json.load(fh)
     except FileNotFoundError:
         if load_paths().may_exist(path):
@@ -222,14 +264,47 @@ def read_state(session_id):
     return state
 
 
+def private_dir(path):
+    """A directory of the hook's records, with missing parents. POSIX: created 0700 and an existing one used as it
+    is, as before. Windows, where a mode is only the read-only flag: created with the owner-only descriptor, and
+    an existing one refused unless it is private (core/platform secure_fs.make_private_dir), so no other local
+    user can read or replace the records that decide what a reviewer may do."""
+    if sys.platform == "win32":
+        load_platform("secure_fs").make_private_dir(path)
+    else:
+        os.makedirs(path, mode=0o700, exist_ok=True)
+
+
+# How long a call waits for the session's isolation-state lock: a transaction holds it only for one registration
+# or one logged denial, well within this. A holder that is stuck (a hook process stopped while it held the lock)
+# would otherwise hang every later call that takes the lock. Past the bound: a registration fails, so the reviewer
+# skill does not load (its Skill call is denied); logging a denial gives up and the denial itself still stands
+# (record_denial). An agent registered earlier is judged from read_state, which takes no lock, so its calls are not
+# affected by a held lock at all.
+STATE_LOCK_SECONDS = 5.0
+
+
+class StateBusy(OSError):
+    """The session's isolation-state lock was not acquired within STATE_LOCK_SECONDS."""
+
+
 @contextlib.contextmanager
 def state_txn(session_id):
-    """Read-modify-write of the session state under an exclusive lock, saved atomically on exit."""
-    directory = state_dir()
-    os.makedirs(directory, mode=0o700, exist_ok=True)
+    """Read-modify-write of the session state under an exclusive lock on the permanent <state file>.lock, saved
+    atomically on exit (core/platform: locking.exclusive, flock on POSIX, msvcrt.locking on Windows; the directory
+    by private_dir; the file written by secure_fs.write_private_atomic, a private sibling put in place by a
+    replace). The lock is waited for STATE_LOCK_SECONDS at most; past that StateBusy."""
+    secure_fs = load_platform("secure_fs")
+    private_dir(state_dir())
     path = state_path(session_id)
-    with os.fdopen(os.open(path + ".lock", os.O_RDWR | os.O_CREAT, 0o600), "r+") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    held = contextlib.ExitStack()
+    try:
+        held.enter_context(load_platform("locking").exclusive(path + ".lock", timeout=STATE_LOCK_SECONDS))
+    except load_platform().LockTimeout as exc:
+        raise StateBusy(f"the isolation state {path} stayed locked by another hook call for "
+                        f"{STATE_LOCK_SECONDS:g} s: a hook process may be stuck holding the lock; end it, or start "
+                        "a new session") from exc
+    with held:
         try:
             with open(path, encoding="utf-8") as fh:
                 state = json.load(fh)
@@ -243,11 +318,7 @@ def state_txn(session_id):
         state.setdefault("agents", {})
         state.setdefault("denials", [])
         yield state
-        import tempfile
-        fd, tmp = tempfile.mkstemp(dir=directory, prefix=".state-")
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(state, fh, indent=1)
-        os.replace(tmp, path)
+        secure_fs.write_private_atomic(path, json.dumps(state, indent=1).encode("utf-8"))
 
 
 def marker_path(session_id):
@@ -261,7 +332,7 @@ def marker_role(session_id, agent_id):
     ValueError when the record exists but cannot be read."""
     path = marker_path(session_id)
     try:
-        with open(path, encoding="utf-8") as fh:
+        with open_record(path, encoding="utf-8") as fh:
             record = json.load(fh)
     except FileNotFoundError:
         if load_paths().may_exist(path):
@@ -275,11 +346,11 @@ def marker_role(session_id, agent_id):
 
 
 def record_marker(session_id, agent_id, role):
-    """Adds the agent to the session's activation record, atomically; called under the state lock."""
-    import tempfile
+    """Adds the agent to the session's activation record, atomically (core/platform secure_fs, as state_txn
+    writes the state); called under the state lock."""
+    secure_fs = load_platform("secure_fs")
     path = marker_path(session_id)
-    directory = os.path.dirname(path)
-    os.makedirs(directory, mode=0o700, exist_ok=True)
+    private_dir(os.path.dirname(path))
     try:
         with open(path, encoding="utf-8") as fh:
             record = json.load(fh)
@@ -288,10 +359,7 @@ def record_marker(session_id, agent_id, role):
     if not isinstance(record, dict) or not isinstance(record.get("agents", {}), dict):
         raise ValueError("review-isolation activation record is not of the hook's shape")
     record.setdefault("agents", {})[str(agent_id)] = role
-    fd, tmp = tempfile.mkstemp(dir=directory, prefix=".review-")
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        json.dump(record, fh, indent=1)
-    os.replace(tmp, path)
+    secure_fs.write_private_atomic(path, json.dumps(record, indent=1).encode("utf-8"))
 
 
 def registered_from_raw(session_id, agent_id):
@@ -299,10 +367,10 @@ def registered_from_raw(session_id, agent_id):
     at all (fail closed). A file that exists, or cannot be checked (ifs_paths.may_exist: EACCES on it or on a
     directory above it, ELOOP, a dangling symlink), but cannot be read counts as naming the agent: whether it
     does cannot be known, and "unregistered" would lift the isolation of a registered reviewer whose records
-    were both made unreadable (PR 1 fix round 3). Only a file lstat finds absent is skipped."""
+    were both made unreadable. Only a file lstat finds absent is skipped."""
     for path in (state_path(session_id), marker_path(session_id)):
         try:
-            with open(path, encoding="utf-8", errors="replace") as fh:
+            with open_record(path, encoding="utf-8", errors="replace") as fh:
                 if json.dumps(str(agent_id)) in fh.read():
                     return True
         except OSError:
@@ -427,10 +495,20 @@ def credential_reason(path):
     return None
 
 
+def check_drive_relative(text, label):
+    """Raise Deny on Windows for text that is a drive-relative path (DRIVE_RELATIVE_RE)."""
+    if WINDOWS and isinstance(text, str) and DRIVE_RELATIVE_RE.match(text):
+        raise Deny(f"{label} {clean(text)[:200]!r} is relative to the current directory of drive "
+                   f"{text[0].upper()}:, which need not be the working directory; name the path absolutely with "
+                   f"forward slashes ({text[0].upper()}:/...) or quote a backslash path, since an unquoted "
+                   "backslash is an escape in Bash")
+
+
 def check_path(path, cwd, roots, label="path"):
     """Raise Deny unless `path` (as named and resolved) is inside an allowed root and no credential path."""
     if not isinstance(path, str) or not path:
         raise Deny(f"{label} is missing or not a string")
+    check_drive_relative(path, label)
     expanded = os.path.expanduser(path)
     if not os.path.isabs(expanded):
         expanded = os.path.join(cwd or os.getcwd(), expanded)
@@ -450,12 +528,17 @@ def task_output_dirs(session_id):
     <tmp>/claude-<uid>/<project>/<session_id>/tasks/, <tmp> being $CLAUDE_CODE_TMPDIR, else /tmp on macOS and
     $TMPDIR (else /tmp) elsewhere (code.claude.com/docs/en/env-vars, CLAUDE_CODE_TMPDIR). Observed layout,
     not documented: each task is one regular file <id>.output; an Agent task's .output is a symlink to that
-    subagent's transcript, which stays denied."""
+    subagent's transcript, which stays denied. <uid> is the user id (core/platform ownership.current_user, the
+    effective one: a hook never runs set-user-ID, so it is the real one too). On native Windows the layout is not
+    documented and there is no uid to name it, so no directory is known and a task output is not allowed (the
+    reviewer is denied the Read and lists it as not done) until it is established there."""
     if not session_id or not re.match(r"^[A-Za-z0-9_.-]+$", str(session_id)) or str(session_id) in (".", ".."):
+        return []
+    if sys.platform == "win32":
         return []
     base = os.environ.get("CLAUDE_CODE_TMPDIR") or (
         "/tmp" if sys.platform == "darwin" else (os.environ.get("TMPDIR") or "/tmp"))
-    return [os.path.join(os.path.realpath(base), f"claude-{os.getuid()}")]
+    return [os.path.join(os.path.realpath(base), f"claude-{load_platform('ownership').current_user()}")]
 
 
 def is_task_output(path, session_id):
@@ -499,20 +582,27 @@ def check_path_tool(tool, tool_input, cwd, roots, role=None, session_id=None):
     pattern = tool_input.get("pattern")
     if not isinstance(pattern, str) or not pattern:
         raise Deny("Glob pattern is missing")
+    check_drive_relative(pattern, "Glob pattern")  # joined to the base below, which would hide the drive
     if CREDENTIAL_NAME_RE.search(fold(pattern)):
         raise Deny(f"Glob pattern {pattern!r} aims at credential files")
-    if ".." in pattern.split("/"):
+    # Windows divides a path at a backslash as well as at "/" (the Glob tool's path holds the first, a pattern usually
+    # the second), so both separate components there; POSIX has "/" alone.
+    separators = r"[\\/]" if sys.platform == "win32" else "/"
+    if ".." in re.split(separators, pattern):
         raise Deny(f"Glob pattern {pattern!r} climbs with '..'")
     basedir = os.path.expanduser(base)
     basedir = basedir if os.path.isabs(basedir) else os.path.join(cwd, basedir)
     pat = os.path.expanduser(pattern)
     full = pat if os.path.isabs(pat) else os.path.join(basedir, pat)
     prefix = []
-    for part in full.split("/"):
+    for part in re.split(separators, full):
         if GLOB_CHARS & set(part) or "{" in part:
             break
         prefix.append(part)
-    check_path("/".join(prefix) or "/", cwd, roots, "Glob pattern")
+    fixed = "/".join(prefix)
+    if sys.platform == "win32" and fixed.endswith(":"):
+        fixed += "/"  # the drive's root, not the drive's current directory
+    check_path(fixed or "/", cwd, roots, "Glob pattern")
 
 
 # ------------------------------------------------------------------------------------------- bash
@@ -1243,6 +1333,9 @@ def check_segment(ctx, words):
         if w.plugin_var and not (prog == "python3" and k == 2):
             raise Deny("${CLAUDE_PLUGIN_ROOT} is allowed only at the start of the script path python3 -I runs")
     for w in args:
+        # Every word, not only those parsed as paths below: a word taken for a pattern or an option value may still
+        # reach the program as a path, and the script path python3 runs is joined without check_path.
+        check_drive_relative(w.value(), "the argument")
         if CREDENTIAL_WORD_RE.search(fold(w.value())):
             raise Deny(f"the argument {w.value()!r} names credential files")
     if prog == "git":
@@ -1356,7 +1449,7 @@ def decide(data):
                             "role": role, "agent_type": data.get("agent_type"),
                             "registered_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
             except Exception as exc:  # noqa: BLE001 - a reviewer never runs unregistered
-                try:  # best-effort detail: the denial never depends on it (PR 1 fix round 4, defect 3)
+                try:  # best-effort detail: the denial never depends on it
                     where = f"the state directory is {state_dir()}"
                 except Exception:  # noqa: BLE001
                     where = "its state directory cannot be named"
@@ -1374,6 +1467,16 @@ def decide(data):
             raise Deny("a further Skill call (a reviewer loads one skill only)")
         if tool in REVIEWER_TOOLS:
             return None, role
+        if tool == "PowerShell":
+            # Not routed to the shell analysis, unlike the approval gate's: check_bash is a POSIX-shell
+            # allowlist, and PowerShell's grammar (escapes, parameter binding, providers, aliases) would make
+            # its verdict meaningless. The gate's PowerShell allowlist (ps_analysis) answers a different
+            # question, whether a command writes outside the planning folders or changes something live; it
+            # neither confines reads to the allowed roots nor refuses credential paths, which is what this
+            # check enforces. Denying is the strictest outcome, so it also satisfies the live-change rule.
+            raise Deny("the PowerShell tool is not available to reviewers: its commands are not analysed for "
+                       "reviewers (reviewers may use only Read, Grep, Glob and read-only Bash; on Windows, Bash "
+                       "needs Git for Windows)")
         if tool not in PATH_TOOLS and tool != "Bash":
             raise Deny(f"the {clean(tool)[:200]} tool is not available to reviewers (reviewers may use only "
                        "Read, Grep, Glob and read-only Bash)")
@@ -1432,7 +1535,7 @@ def describe(exc):
 def is_registered_failsafe(session_id, agent_id):
     """Whether the agent is, or may be, a registered reviewer; never raises. When neither the parsed records
     nor their raw text can be checked (ifs_paths does not load, a path cannot be built), it may be: True, so
-    main's handler denies (PR 1 fix round 4, defect 3: the handler must reach its denial)."""
+    main's handler denies (the handler must reach its denial)."""
     try:
         state = read_state(session_id)
         return str(agent_id) in (state.get("agents") or {}) or marker_role(session_id, agent_id) is not None
@@ -1445,14 +1548,17 @@ def is_registered_failsafe(session_id, agent_id):
 
 # --------------------------------------------------------------------------------- opt-in timing log
 # Off unless IFS_HOOK_TIMING_LOG (or EVAL_IFS_HOOK_TIMING_LOG, the form `claude plugin eval` passes to its
-# sessions) names a log in ~/.local/state/implement-from-spec/hook-timing/ (ifs_paths.timing_log_path; any
+# sessions) names a log in ~/.local/state/implement-from-spec/hook-timing/ (on Windows
+# <LocalAppData>\implement-from-spec\hook-timing) (ifs_paths.timing_log_path; any
 # other value is refused, so no hook appends to a file elsewhere, the project included): then each call appends
 # one line, <start, ISO 8601 UTC>\t<hook>\t<tool or ->\t<agent_id or ->\t<duration ms>\t<session_id or ->,
 # for the eval timeline tool. The duration runs from the
 # first statement of this file (interpreter start-up is not included) to the end of the decision. The line is
-# written by ifs_paths.write_timing: one O_APPEND write, the directory reached from HOME with no symlink
-# followed, only to a private (0600) regular file of this user with one link, opened non-blocking; a log that
-# cannot be written so is skipped silently, and nothing is printed: timing never changes or fails a decision.
+# written by ifs_paths.write_timing, only to a private regular file of this user: on POSIX one O_APPEND write, the
+# directory reached from HOME with no symlink followed, a 0600 file with one link, opened non-blocking; on Windows
+# through core/platform's handle-based open, which refuses any reparse point. A failed append is counted, one line
+# in <log name minus .tsv>.failures.tsv beside the log; nothing is printed: timing never changes or fails a
+# decision.
 # Unset, the hook reads one clock value and the two variables, nothing else.
 TIMING_ENV = ("IFS_HOOK_TIMING_LOG", "EVAL_IFS_HOOK_TIMING_LOG")
 

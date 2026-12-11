@@ -6,7 +6,7 @@ rules, writes a code-free plan, and waits until you reply `approve`. A hook enfo
 builds the change test-first, runs the stack's own checks, has it reviewed by Claude and, if you enable
 it, by an external model, and reports. It never deploys on its own: every deploy or live change asks you first.
 
-Version 0.5.0.
+Version 0.6.0.
 
 ## Disclaimer
 
@@ -109,7 +109,8 @@ The plugin registers one gate for every session, in `hooks/hooks.json`.
 - **The gate is a guard against mistakes, not a sandbox.** It denies writes outside `ai-planning/` and
   `.claude/` before approval (inside `.claude/`, the settings files and `hooks/` stay denied) and asks
   before every deploy, install and live change. It does not contain a process. For containment, use
-  Claude Code's sandbox and permission settings
+  Claude Code's sandbox and permission settings; the sandbox runs on macOS, Linux and WSL2, not on native
+  Windows
 - **What the external reviewer receives.** Nothing until you enable it: it is off by default. Enabled, it
   receives the plan, the rules files, the review focus, the specification files in scope and the filtered
   change, sent to Amazon Bedrock in your AWS account with your credentials. Files
@@ -139,11 +140,13 @@ The plugin registers one gate for every session, in `hooks/hooks.json`.
   - A fix round's external review (`--files`) is bound to the snapshot its command names and to a base on
     `HEAD`'s history, not to the change itself
   - Outside a gated session, the plugin's own files, its state and the review records are as writable as
-    any of your files: a review record deleted together with its hash reads as never recorded, and Python
-    bytecode planted beside the plugin's setup or review scripts would run
+    any of your files: a review record deleted together with its hash reads as never recorded. Python
+    bytecode planted beside the plugin's scripts is not run, since every loader of the plugin's own modules
+    compiles them from source and writes no `__pycache__`, but the source files themselves are yours to change
   - A trusted repository's `.claude/settings.json` `env` block can enable the external reviewer, run a
     reviewer command from outside the repository and switch on the hook timing log, which writes only to
-    `~/.local/state/implement-from-spec/hook-timing/`
+    `~/.local/state/implement-from-spec/hook-timing/` (on native Windows
+    `%LOCALAPPDATA%\implement-from-spec\hook-timing\`; see "Behaviour to know")
   - The Terraform review asks you before any `terraform init` whenever a root may hold a `module` block or
     JSON configuration; that is an instruction the skill follows, not a control the gate enforces
   - A specification the plugin derives from your code says what the model read there. Text planted in
@@ -162,7 +165,8 @@ The plugin registers one gate for every session, in `hooks/hooks.json`.
     a symlink re-pointed after approval escapes the paths the gate recorded; and `node -p` and
     `node --eval` are not recognised as inline code
   - The gate's shell analysis is best effort: it does not catch inline interpreter code it cannot read
-    (strings split up, other languages' file APIs, code an interpreter reads from stdin), treats neither
+    (strings split up, other languages' file APIs; code an interpreter reads from stdin is not read either,
+    and counts as writing anywhere under its directory), treats neither
     `link` nor rsync's `--link-dest` as making hard links, and misparses the wrapper options
     `command -p` and `exec -a`, besides the residuals above. If you need a hard boundary, run the agent
     in a sandbox
@@ -177,15 +181,17 @@ The plugin registers one gate for every session, in `hooks/hooks.json`.
 - Claude Code 2.1.271 or later; 2.1.295 or later recommended, because from 2.1.295 a plugin hook that
   cannot run (for example without `python3`) blocks every tool call, reads included, while older releases
   run it without blocking and so fail open (see "Behaviour to know"). `/implement-from-spec:setup` warns
-  below 2.1.295. Tested with 2.1.292 and 2.1.302
-- macOS, Linux or WSL2. Native Windows is not supported
-- python3 3.9 or later, which is the `python3` macOS ships with the Command Line Tools. Every script and
-  hook uses the standard library only, so there is nothing to `pip install`. The dependency audit of a
+  below 2.1.295
+- macOS, Linux, WSL2 or native Windows (x64; see "Native Windows" below)
+- python3 3.9 or later (3.13 or later on native Windows), which on macOS is the `python3` the Command Line
+  Tools ship. Every script and hook uses the standard library only, so there is nothing to `pip install`.
+  The dependency audit of a
   Python project needs python3 3.11 or later only when it must read a TOML lock file (`uv.lock`,
   `poetry.lock`, `pdm.lock`, `pylock.toml`), a `Pipfile`, or a `pyproject.toml` that declares dependencies;
   on an older `python3` that side alone is recorded as not run, while requirements files and
   `Pipfile.lock` are still read
-- git and bash. A project must be a git work tree: the gate uses it to find where the project ends
+- git, and on macOS and Linux bash. A project must be a git work tree: the gate uses it to find where the
+  project ends. On native Windows bash is optional (below)
 - The command-line tools of the stacks you use. `/implement-from-spec:setup` checks them and installs the
   ones you approve. See the user guide of each stack. For Terraform, CloudFormation and CDK, Checkov
   `>=3.3.19,<3.5` is recommended (it needs a Python 3.10 to 3.13), and for CDK also cfn-guard: without
@@ -198,6 +204,67 @@ The plugin registers one gate for every session, in `hooks/hooks.json`.
 
 Claude Code may run on a Claude subscription, an Anthropic API key or Amazon Bedrock. See
 [docs/user-guide/providers.md](docs/user-guide/providers.md) for the Bedrock model pins.
+
+### Native Windows
+
+The plugin runs in Claude Code on native Windows as well as in WSL2. The full guide, with the recovery
+steps, the state locations, the gate's PowerShell rules and the test status, is
+[docs/user-guide/windows.md](docs/user-guide/windows.md).
+
+- **Python 3.13 or later from python.org**, with "Add python.exe to PATH". Every hook and skill command
+  starts `python3`, and the python.org full installer provides only `python` and `py`. Run once, in your
+  own PowerShell, `py -3 -I "<plugin root>\skills\setup\scripts\bootstrap.py" --link-python3`: it creates
+  `python3.exe` as a hard link beside the installed `python.exe` (beside it, because Python finds its
+  standard library from there; a hard link, because it needs no administrator rights), and it never
+  elevates or replaces a file. The Python install manager provides `python3` itself and needs no link.
+  Without a working `python3` the plugin's hooks cannot start and Claude Code blocks every tool call; the
+  same command is the fix, run outside Claude Code
+- **PowerShell 7, recommended**, from its MSI at the default location. The gate parses each PowerShell
+  command with the engine Claude Code's PowerShell tool runs, found at its install location, and only when the
+  first `pwsh.exe` on PATH is that same file (with Windows PowerShell 5.1 alone, when PATH holds no
+  `pwsh.exe`); otherwise every PowerShell command is denied before approval and asks after it. A Microsoft
+  Store, Scoop or other second `pwsh.exe` first on PATH has that effect until you remove it from PATH or put
+  `C:\Program Files\PowerShell\7\` before it; the guide has the steps. Windows PowerShell 5.1 rejects `&&` and
+  `||`, so with 5.1 alone such commands are denied before approval
+- **Git for Windows, optional for Claude Code.** It brings Git Bash, which Claude Code's Bash tool needs.
+  The plugin still needs `git` on PATH, which on Windows usually comes from Git for Windows
+- **bash is optional on native Windows**: the hooks run without a shell, and the external reviewer calls
+  Bedrock without the bash wrapper
+
+Three shell configurations work, with these differences:
+
+- **Git Bash** (Git for Windows, PowerShell tool off): Claude uses Bash; the gate's Bash analysis reads
+  Windows and Git Bash path spellings as one file, and treats `cmd`, `powershell` and `pwsh` started from
+  Bash as commands it cannot see into
+- **PowerShell** (no Git for Windows): Claude uses the PowerShell tool, and every command is parsed and
+  checked against the gate's allowlist. Reviewers have no shell there, so the external review cannot run,
+  and the gate eval cases cannot be staged. `git` must still be on PATH
+- **Both** (Git for Windows and `CLAUDE_CODE_USE_POWERSHELL_TOOL=1`, which claude.ai and Console accounts
+  have on by default): each tool is gated by its own analysis
+
+What is different or missing on native Windows:
+
+- **No sandbox.** Claude Code's sandbox runs on macOS, Linux and WSL2 only; on native Windows it runs
+  commands unsandboxed. Use WSL2 when you need containment
+- The external review needs Git Bash: reviewers' PowerShell calls are denied. `external_review_command`
+  must be a JSON array there
+- The Terraform skills run `fmt`, `validate` and TFLint, but not the targeted plan or `terraform test`,
+  which are your step
+- winget is absent on Windows Server; setup offers vendor downloads there
+- The plugin's state is under `%LOCALAPPDATA%` (`implement-from-spec\`, `spec-external-review\`)
+- In a gated session, path spellings Windows opens as another name (`file::$DATA`, a trailing dot or space, a
+  device name, an 8.3 short name) are refused for edits and shell commands; batch files (`.cmd`, `.bat`) are never
+  permitted before approval; and an install by winget, msiexec, choco, scoop, dism, an AppX or MSI package or a
+  downloaded script asks in every session. The guide has the full rules
+- From PowerShell, a program npm installed (`cdk`, `npm`, `npx`) is judged as that program only when its `.ps1`
+  launcher on PATH is exactly the text npm generates: then `cdk synth` runs after approval and `cdk deploy` (or
+  `cdk.ps1 deploy`) asks, as from Bash. Any other PowerShell script asks after approval, and so does a launcher
+  given a comma list, a parameter with an attached value or `--`. This is the current behaviour, not yet run on
+  Windows, and may change
+- A copy of the plugin made without git keeps the line ends it was given: keep it LF, since the shipped
+  `.gitattributes` files that keep the scripts LF apply only to a git checkout (see "Install")
+- The gate eval cases cannot run on native Windows: `claude plugin eval` refuses to start without a sandbox
+- The Windows test runs are not complete yet; the guide lists what has passed and what is pending
 
 ## Install
 
@@ -217,7 +284,10 @@ claude plugin install implement-from-spec@implement-from-spec
 
 From a local copy of the repository, add the directory as the marketplace instead, from the directory
 that holds the copy: `claude plugin marketplace add ./implement-from-spec`. The install command stays the
-same.
+same. Make the copy with git where you can: the plugin's `core/.gitattributes` and `skills/.gitattributes` keep
+its scripts LF in a checkout whatever `core.autocrlf` says, while a copy made without git (an archive unpacked by
+another tool, files copied from a Windows machine) keeps whatever line ends it was given. Keep such a copy LF: with
+CRLF, the external-review wrapper and setup's `bootstrap.sh` fail (`set: pipefail: invalid option name`).
 
 `--scope project` on both commands records the plugin in the project's `.claude/settings.json`, to share it
 with a team. Installed with `/plugin install` inside Claude Code, the plugin asks for its settings: the
@@ -497,7 +567,8 @@ CDK skills fetch `docs.aws.amazon.com` pages directly; the other skills expect t
   cannot start: with `python3` missing or broken, every tool call of every session with the
   plugin enabled is blocked, Read included, until `python3` is fixed or the plugin is turned off in
   `enabledPlugins` of your Claude settings (Claude Code 2.1.295 or later; older releases let the calls run
-  ungated, so there is no gate and no reviewer isolation). Setup checks for it
+  ungated, so there is no gate and no reviewer isolation). Setup checks for it. On native Windows the fix is
+  setup's `python3` link, run outside Claude Code (see "Native Windows")
 - **Starting again.** After `claude --resume` or in a new session, start the skill again before it
   writes, so the gate knows the repository
 - **Subagents.** Writing subagents are dispatched only after approval, and their brief carries the same
@@ -522,6 +593,15 @@ CDK skills fetch `docs.aws.amazon.com` pages directly; the other skills expect t
   module downloads off, and no platform call, so the scan sends nothing about the project. A missing
   Checkov, or one outside `>=3.3.19,<3.5`, leaves the review's security verification incomplete with the
   install command. Details: [docs/user-guide/terraform.md](docs/user-guide/terraform.md#security-checks)
+- **Hook timing log (opt-in).** With `IFS_HOOK_TIMING_LOG` set to a file name such as `hooks.tsv`, every hook
+  appends a tab-separated line per check (UTC start time, check, tool, agent id, duration in milliseconds,
+  session id) to that file in `~/.local/state/implement-from-spec/hook-timing/`, on native Windows in
+  `%LOCALAPPDATA%\implement-from-spec\hook-timing\`; a value that is not a plain `.tsv` name in that directory
+  turns nothing on. The log stops at 64 MiB. An append that fails is counted in `hooks.failures.tsv` beside
+  it, one line each (UTC time, error class, message, capped at 1 MiB), so `wc -l` on that file (on Windows
+  `(Get-Content <file>).Count`) is the number of appends lost, each one hook call's lines; when the directory
+  itself is refused, neither file is written. Neither the doctor nor the session notice reads these files. Details:
+  [docs/user-guide/windows.md](docs/user-guide/windows.md#the-hook-timing-log)
 - **Cost.** On a subscription the skills spend plan usage; with an API key or on Amazon Bedrock they are
   billed per token. When enabled, the external review is billed to the AWS account it runs in, at the
   model's Bedrock price
@@ -534,7 +614,10 @@ CDK skills fetch `docs.aws.amazon.com` pages directly; the other skills expect t
   reviewer (`active/`, from your home directory alone, never `$XDG_STATE_HOME`), as do the Java
   review's advisory data and build-tool output (`advisories/`, `dependency-audit/`, also from your home
   directory alone); the reviewer registrations are in the plugin's data directory
-  (`review-isolation/`). Nothing is written into the project except the files listed under "Use"
+  (`review-isolation/`). On native Windows every one of these `~/.local/state` locations is under your local
+  application data folder instead (`%LOCALAPPDATA%\implement-from-spec\` and
+  `%LOCALAPPDATA%\spec-external-review\`; [docs/user-guide/windows.md](docs/user-guide/windows.md)).
+  Nothing is written into the project except the files listed under "Use"
 
 ## Uninstall
 
@@ -547,6 +630,10 @@ uninstalling the plugin does not delete.
 claude plugin uninstall implement-from-spec@implement-from-spec
 rm -r ~/.local/state/spec-external-review ~/.local/state/implement-from-spec
 ```
+
+On native Windows the second line is
+`Remove-Item -Recurse "$env:LOCALAPPDATA\implement-from-spec", "$env:LOCALAPPDATA\spec-external-review"`, and
+the `python3.exe` link setup created stays until you delete it.
 
 Uninstalling deletes the plugin's saved settings and its data directory, which holds the gate state
 (`--keep-data` keeps the directory). The second line removes the saved external reviews, setup's state, the
@@ -561,6 +648,7 @@ review snapshots and the activation records.
   from existing code and extended; [specification input formats](docs/spec-format.md)
 - [External review](docs/user-guide/external-review.md): settings, states, credentials, what is sent
 - [Model providers](docs/user-guide/providers.md): subscription, API key, Amazon Bedrock
+- [Native Windows](docs/user-guide/windows.md): prerequisites, shell configurations, state, known limits
 - [Customer hand-off](docs/customer-handoff.md): one page for teams adopting the plugin
 - [Design notes](docs/design-notes.md): decisions and the evidence behind them
 - The shared workflow every skill follows: [core/contract.md](core/contract.md)
@@ -569,7 +657,9 @@ review snapshots and the activation records.
 
 The unit tests, the skill evals, the security scans and the container tests are kept in the maintainers'
 development repository and are not part of the released plugin. A maintainer runs all of them before
-every release and before merging a pull request ([CONTRIBUTING.md](CONTRIBUTING.md)). The plugin's
+every release and before merging a pull request ([CONTRIBUTING.md](CONTRIBUTING.md)). The tests run
+on the newest stable Python 3 release only, on every host. The minimum versions under
+[Requirements](#requirements) are what the code is written for; they are not tested one by one. The plugin's
 manifests can be checked from a copy of the plugin with no AWS or model call:
 
 ```

@@ -79,15 +79,17 @@ def taskName = 'ifsDependencyAuditGraph'
 def maxRounds = 10  // walks of a project's configurations, each round taking those the last one added
 def rootBuild = gradle.parent == null
 
-// A JSON string: a quote or a backslash escaped, and every control or line-separator character written as a
-// four-digit Unicode escape, so no value from a build file can end the line.
+// A JSON string: a quote or a backslash escaped, and every control character and every character outside ASCII
+// written as a four-digit Unicode escape, so no value from a build file can end the line and the line reads the
+// same whatever encoding the JVM gives standard output (on Windows the console or ANSI code page unless the JVM is
+// told otherwise; the audit decodes UTF-8).
 def quote = { Object value ->
     def out = new StringBuilder('"')
     for (char c in String.valueOf(value).toCharArray()) {
         int code = (int) c
         if (code == 34 || code == 92) {
             out.append('\\').append(c)
-        } else if (code < 0x20 || (code >= 0x7f && code < 0xa0) || code == 0x2028 || code == 0x2029) {
+        } else if (code < 0x20 || code >= 0x7f) {
             out.append('\\').append('u').append(String.format('%04x', code))
         } else {
             out.append(c)
@@ -214,8 +216,16 @@ def settingsGivenBack = {
     }
 }
 
+// A project's build directory under <scratch>/build, named after the project's absolute path, so two projects
+// never share one. On Windows that path starts with a drive ("C:\\repo"), and a colon inside a file name names an
+// alternate data stream, so the drive's colon is left out there ("C\\repo"); the drive letter keeps the names apart.
+def scratchName = { File dir ->
+    def path = dir.absolutePath
+    File.separatorChar == ('\\' as char) && path ==~ /^[A-Za-z]:.*/ ? path.substring(0, 1) + path.substring(2) : path
+}
+
 gradle.allprojects { project ->
-    def buildDirectory = new File(new File(scratch, 'build'), project.projectDir.absolutePath + '/out')
+    def buildDirectory = new File(new File(scratch, 'build'), scratchName(project.projectDir) + '/out')
     project.layout.buildDirectory.set(buildDirectory)
     project.afterEvaluate { project.layout.buildDirectory.set(buildDirectory) }
     if (!rootBuild) {

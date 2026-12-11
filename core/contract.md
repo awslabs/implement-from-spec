@@ -242,9 +242,11 @@ never covers an unapproved write in the same command.
   Gradle builds (`target/`, `build/`, `.gradle/`), `pip` or `uv pip` into a virtual environment inside the
   project, `python -m venv`, `npm install` (`node_modules/`), `sam build` (`.aws-sam/`). Each skill's
   `gate_rules.json` declares them as `write` rules. Planning needs none of them in the project: read
-  provider schemas from the Registry or a throwaway root under `${TMPDIR:-/tmp}` (Linux often leaves
-  `TMPDIR` unset, and an unresolvable target is denied), and synthesise a copy of the app
-  outside the project
+  provider schemas from the Registry or a throwaway root in a private directory made by
+  `python3 -I "<PLUGIN_ROOT>/core/scripts/tf-scratch.py" new --slug <slug>-schema`, and synthesise a copy
+  of the app outside the project, in a directory the same command makes (`--slug <slug>-synth`). Its printed
+  `dir` is written out literally in every later command, in Bash and PowerShell alike: an unresolvable
+  target, such as an unset variable or a command substitution, is denied
 - Editing an approved plan revokes the approval when the edit starts, so no write runs under it alongside
   the amendment. So does any write that names the plan, its draft or `ai-planning/` itself (Write, Edit,
   the shell, a rename or deletion of the draft), even when the write then does not run; before approval
@@ -523,7 +525,9 @@ dispatch.
   directly: in a gated session (an implementing skill's review step) the approval gate denies every
   tool-call write under the snapshot roots, with or without approval. A command whose output a reviewer
   reads (a synthesised cloud assembly, a gate command's output, a supplied change set or plan output)
-  writes it to a scratch directory outside the repository (`mktemp -d`), and
+  writes it to a scratch directory outside the repository, made by
+  `python3 -I "<PLUGIN_ROOT>/core/scripts/tf-scratch.py" new --slug <slug>-<name>` and written out
+  literally as its printed `dir`, and
   `python3 -I "<PLUGIN_ROOT>/core/scripts/review-snapshot.py" attach <snapshot DIR> --to <where> --from <file or ->`
   copies it in, write-once, to `synth/<name>.out` (a directory), `gates/<name>.txt` or `input/<name>`,
   and only there; it refuses a snapshot that no longer verifies (exit 3) and a name already attached

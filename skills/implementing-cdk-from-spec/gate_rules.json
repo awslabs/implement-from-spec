@@ -55,8 +55,8 @@
     {
       "id": "cdk-advisory-data-import",
       "decision": "ask",
-      "match": {"args_regex": "(^|\\s)(\\S*/)?(?i:dependency-audit\\.py)\\s+refresh\\s(.*\\s)?--f(r(o(m)?)?)?(=|\\s|$)"},
-      "why": "A CDK app's own Python or Java dependencies are checked at plan time and audited at review time by the plugin's dependency audit, as in the Python and Java skills, so this skill carries the same question its rules file would otherwise lack when it is registered alone. An import publishes whatever copy it is given, so a dataset built on purpose to the minimum size, without the advisories a project matches, makes a vulnerable app read as clean; the download comes from one fixed HTTPS address, whose content the session cannot choose. The plan's dependency check and a plain refresh write only the advisory cache outside the project and need no rule. The rule names no program, so it matches the plugin's script under any interpreter, its file name in any letter case (a volume that ignores case runs it all the same), --from in every abbreviation the script's argument parser accepts, and either ecosystem, since a CDK app is a Python or a Java one and --ecosystem may stand before or after it.",
+      "match": {"args_regex": "(^|\\s)(\\S*[/\\\\:])?(?i:dependency-audit\\.py)\\s+refresh\\s(.*\\s)?--f(r(o(m)?)?)?(=|\\s|$)"},
+      "why": "A CDK app's own Python or Java dependencies are checked at plan time and audited at review time by the plugin's dependency audit, as in the Python and Java skills, so this skill carries the same question its rules file would otherwise lack when it is registered alone. An import publishes whatever copy it is given, so a dataset built on purpose to the minimum size, without the advisories a project matches, makes a vulnerable app read as clean; the download comes from one fixed HTTPS address, whose content the session cannot choose. The plan's dependency check and a plain refresh write only the advisory cache outside the project and need no rule. The rule names no program, so it matches the plugin's script under any interpreter, its file name in any letter case (a volume that ignores case runs it all the same) after a path written with / or \\ separators or both, or after a drive prefix alone (C:dependency-audit.py, from drive C's current directory), since Windows reads both separators and the PowerShell tool and a quoted Bash word pass a backslash path as written, --from in every abbreviation the script's argument parser accepts, and either ecosystem, since a CDK app is a Python or a Java one and --ecosystem may stand before or after it.",
       "message": "this imports a local copy of the advisory data into the dependency audit's cache, and every later check and audit of that ecosystem, a CDK app's included, matches against that copy until a later refresh replaces it, for up to seven days. Approve only if you supplied this copy of the OSV export yourself (the PyPI export when the last --ecosystem names pypi, the Maven export otherwise, as the command reads only its last --ecosystem); a plain refresh downloads it from OSV instead.",
       "examples": {
         "match": ["python3 -I \"${CLAUDE_PLUGIN_ROOT}/core/scripts/dependency-audit.py\" refresh --ecosystem pypi --from ~/Downloads/PyPI-all.zip",
@@ -64,7 +64,11 @@
                   "python3 -I \"${CLAUDE_PLUGIN_ROOT}/core/scripts/dependency-audit.py\" refresh --from=/srv/osv/pypi --eco=pypi",
                   "python3.13 \"${CLAUDE_PLUGIN_ROOT}/core/scripts/dependency-audit.py\" refresh --ecosystem maven --fr \"/Volumes/Transfer disk/all.zip\"",
                   "env python3.12 core/scripts/dependency-audit.py refresh --from all.zip",
-                  "python3 -I Core/Scripts/Dependency-Audit.py refresh --fro all.zip"],
+                  "python3 -I Core/Scripts/Dependency-Audit.py refresh --fro all.zip",
+                  "python3 -I \"C:/ifs/core/scripts/dependency-audit.py\" refresh --from all.zip",
+                  "python3 -I 'C:\\p\\core\\scripts\\dependency-audit.py' refresh --from 'C:\\x.zip'",
+                  "python3 -I 'C:\\Program Files\\ifs/core\\scripts/Dependency-Audit.py' refresh --eco pypi --fr all.zip",
+                  "python3 -I C:dependency-audit.py refresh --from all.zip"],
         "no_match": ["python3 -I \"${CLAUDE_PLUGIN_ROOT}/core/scripts/dependency-audit.py\" refresh --ecosystem pypi",
                      "python3 -I \"${CLAUDE_PLUGIN_ROOT}/core/scripts/dependency-audit.py\" refresh",
                      "python3 -I \"${CLAUDE_PLUGIN_ROOT}/core/scripts/dependency-audit.py\" check pypi:aws-cdk-lib==2.200.0 pypi:constructs==10.4.2",
@@ -72,7 +76,9 @@
                      "python3 -I \"${CLAUDE_PLUGIN_ROOT}/core/scripts/dependency-audit.py\" register --snapshot ~/.local/state/implement-from-spec/review-snapshots/0f3c9a",
                      "python3 -I \"${CLAUDE_PLUGIN_ROOT}/core/scripts/dependency-audit.py\" audit --snapshot ~/.local/state/implement-from-spec/review-snapshots/0f3c9a --accept GHSA-aaaa-bbbb-cccc",
                      ".venv/bin/python tools/sync.py refresh --from upstream",
-                     "grep -n \"refresh --from\" core/scripts/dependency-audit.py"]
+                     "grep -n \"refresh --from\" core/scripts/dependency-audit.py",
+                     "python3 -I 'C:\\p\\tools\\sync.py' refresh --from upstream",
+                     "python3 -I 'C:\\p\\core\\scripts\\not-dependency-audit.py' refresh --from all.zip"]
       }
     },
     {
@@ -138,7 +144,7 @@
       "match": {"programs": ["cdk", "aws-cdk"], "args_regex": "^\\S+\\s(?:.*\\s)?(?:synth|synthesize|ls|list|diff|deploy|watch|destroy|import|metadata|refactor|drift|migrate|init|acknowledge|ack)(?:\\s|$)|^\\S+\\s(?:.*\\s)?context\\s(?:.*\\s)?--(?:reset|clear)(?:\\s|=|$)"},
       "writes": {"paths": ["cdk.out", "cdk.context.json"], "path_options": ["--output", "-o"]},
       "why": "Commands that synthesise the app write the cloud assembly to cdk.out (ref-cli-cmd-synth.html), and when a lookup's context value is missing the CLI \"stores the resulting context information in the cdk.context.json file\" (context.html); cdk context --reset or --clear and acknowledge rewrite that file, and the app command itself runs in the project (target/ for a Java app, __pycache__/ for Python). Before approval only ai-planning/ and .claude/ may change, and planning is read-only, so the gate counts it as a write inside the project at the directory the command works in.",
-      "message": "this cdk command synthesises the app where it runs, writing cdk.out/ and possibly cdk.context.json and the app's build output. Before approval synthesise a copy outside the project: mkdir -p \"${TMPDIR:-/tmp}/<slug>-synth\" && tar -C . --exclude ./cdk.out --exclude ./.git -cf - . | tar -C \"${TMPDIR:-/tmp}/<slug>-synth\" -xf -, then, in a separate Bash call, run cdk synth --quiet in that directory. Write the path with ${TMPDIR:-/tmp}: an unset $TMPDIR or a $(mktemp -d) result is a target the gate cannot resolve, and it is denied.",
+      "message": "this cdk command synthesises the app where it runs, writing cdk.out/ and possibly cdk.context.json and the app's build output. Before approval synthesise a copy outside the project: make a private directory with python3 -I \"${CLAUDE_PLUGIN_ROOT}/core/scripts/tf-scratch.py\" new --slug <slug>-synth --subdir app and write its printed subdirs.app out literally as <synth> in every later command (an unset variable or a command substitution is a target the gate cannot resolve, and it is denied); copy the app with tar through a file, not a pipe: tar -C . --exclude ./cdk.out --exclude ./.git -cf <synth>.tar ., then tar -x -f <synth>.tar -C <synth>; then, in a separate shell call, run cdk synth --quiet in that directory.",
       "examples": {
         "match": ["cdk synth --quiet", "npx cdk --profile dev ls", "cdk diff --method template", "cdk context --clear", "cdk acknowledge 31885"],
         "no_match": ["cdk docs", "cdk --version", "cdk context", "cdk doctor"]

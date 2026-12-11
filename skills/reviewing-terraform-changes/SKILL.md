@@ -114,7 +114,7 @@ one mode, which the preparation gives to every stage, the external one included:
   `--base <a> --range <a>..<b>`, for a branch `<a>` = `git -C <repo> merge-base <target> HEAD`; fetching
   a PR branch is the user's step
 - **Explicit files**: `--base HEAD --files <paths>`. **A pasted diff**: saved to a new file in a
-  `mktemp -d` directory outside the repository, `--base HEAD --diff-file <path>`. The dependency audit
+  private directory outside the repository (`tf-scratch.py new`, below), `--base HEAD --diff-file <path>`. The dependency audit
   reads every Terraform file of the repository, because a local module can lie anywhere in it: it is not
   run on a pasted diff, not run on a `--files` snapshot that leaves out a Terraform or lock file the
   repository holds, and partial on one that holds them all, since the snapshot verifies only its own
@@ -160,8 +160,8 @@ The `Risk:` and `Approval required:` lines fill the state block (step 5). The ti
 both Claude reviewers run on opus whatever the lens model, and nothing here changes an external-review
 setting.
 
-Make the review's scratch directory once, right after the preparation: `mktemp -d`, outside the
-repository; `<work>` below is the path it prints. Every command whose output a reviewer reads (a gate command's
+Make the review's scratch directory once, right after the preparation, outside the repository:
+`python3 -I "${CLAUDE_PLUGIN_ROOT}/core/scripts/tf-scratch.py" new --slug <slug>-review`; `<work>` below is the `dir` it prints. Every command whose output a reviewer reads (a gate command's
 output, a pasted plan output)
 writes it under `<work>`, and the plugin's script copies it into the snapshot, write-once:
 
@@ -242,11 +242,13 @@ of the copy, a TFLint plugin label with `../`), so neither ever runs in the repo
   mode, untracked files git does not ignore), read with `git ls-files -z` or `git ls-tree -r -z` and copied
   one by one, never with rsync or `git archive`; nothing under a `.terraform`, `terraform.d` or
   `.tflint.d` directory in any letter case, no state or real tfvars; any tracked symlink or a `<root>`
-  whose `realpath` leaves the copy makes the check not run
-- Every Terraform and TFLint command runs under `env -i` with a fixed allowlist (`PATH` to binaries
-  outside the repository, a private empty `HOME`, `TMPDIR`, `CHECKPOINT_DISABLE=1` and the review's own
-  `TF_CLI_CONFIG_FILE`), so no `TF_*` or `TFLINT_*` variable is inherited
-- Providers come only from a mirror whose absolute `realpath` lies outside the repository, written as
+  whose resolved path leaves the copy makes the check not run
+- Every Terraform and TFLint command runs in an environment built from nothing with a fixed allowlist
+  (`PATH` to binaries outside the repository, a private empty `HOME`, `TMPDIR`, `CHECKPOINT_DISABLE=1` and
+  the review's own `TF_CLI_CONFIG_FILE`), so no `TF_*` or `TFLINT_*` variable is inherited
+- On Windows, as on macOS and Linux, every step is a call to `core/scripts/tf-scratch.py`; never compose
+  a shell pipeline for it
+- Providers come only from a mirror whose absolute resolved path lies outside the repository, written as
   that path, or from the origin registries after the user's yes to a question that names every provider
   `terraform providers` lists with its host; modules are downloaded (`terraform get`) only after a yes to
   a question naming their sources. A root with no module and a mirror holding its providers needs no
@@ -404,6 +406,11 @@ reads of a subagent's output file, or a placeholder Agent call (one that does no
 "reply ok"). Once every Agent call has its notification (a runner's "waiting on its own background
 work" included: that reply is final), go on to the report in the same turn, never ending a turn that
 promises it, with nothing of yours still running: the report is the review's last message.
+
+Every `Warning:` line that `iac-scan.py`, `dependency-audit.py` or `spec-external-review.py` prints (in
+the runner's `OUTPUT:` too), and every entry of a non-empty `warnings` list in a `tf-scratch.py` step's
+JSON, says that a process of the tool's run could not be ended or checked (Windows): show each to the
+user as printed, in the report; it changes no status, gate or exit code.
 
 ### 4. Merge and verify
 

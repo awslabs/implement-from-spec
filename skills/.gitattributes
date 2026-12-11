@@ -1,0 +1,15 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Line endings (docs/design-notes.md, "CRLF and text encodings"). A checkout with git's core.autocrlf would
+# otherwise write these files with CRLF.
+
+# Scripts that start with a #! line: bash rejects a CRLF script outright ("set: pipefail: invalid option name").
+setup/scripts/bootstrap.sh text eol=lf
+setup/scripts/*.py text eol=lf
+
+# Templates the skills copy into plans and specifications, and the Guard rules whose digest the scan reports:
+# the same bytes on every host.
+*/references/plan-template.md text eol=lf
+spec-handling/references/templates/** text eol=lf
+implementing-cloudformation-from-spec/rules/*.guard text eol=lf

@@ -30,18 +30,30 @@ of core/gate/.
     plan_digest(plan_text)  the hex of the single `Draft digest:` line, which must stand in the plan's
                             `## Specification changes` section (every section of that name is read), or None
                             when there is no such line. Fenced code and HTML comments are masked first
-                            (mask_fences), so neither a heading nor a digest line inside one counts. DraftError for a second line, for a
-                            line that names a digest in any other form, and for a `Draft digest:` label anywhere
-                            else in the plan. List markers, bold, italics and code spans around the label and the
-                            value are accepted
+                            (mask_fences), so neither a heading nor a digest line inside one counts. DraftError for a
+                            second line, for a line that names a digest in any other form, and for a `Draft
+                            digest:` label anywhere else in the plan. List markers, bold, italics and code spans
+                            around the label and the value are accepted
     specification_changes(plan_text)  the section's text, fences blanked, or None: the one parse the
                             records (spec-layout.py) and the digest line come from; section_spans(plan_text)
                             gives the sections' offsets
+    plan_sha256(data)       the sha256 hex an approval binds a plan's bytes to: every CRLF pair replaced by LF
+                            first, nothing else changed (a lone CR, a byte-order mark, trailing whitespace and the
+                            final newline all count), so a checkout that converts line endings (core.autocrlf)
+                            binds the same plan. The gate binds and verifies every approval with it
     LINE_RE                 the compiled pattern of that line; group 1 is the hex
     DraftError              the exception every function raises; str() is one short line with every name escaped
 
-Usage (from a script elsewhere in the plugin, by path, as spec-layout.py does):
-    spec = importlib.util.spec_from_file_location("ifs_draft_digest", "<plugin-root>/core/gate/draft_digest.py")
+On Windows, where os.open has no dir_fd and no O_NOFOLLOW, the draft is listed by path and every file is read through
+core/platform's handle-based open (safe_open.open_below: no reparse point on the way, the final object a regular
+file), its identity (volume serial and file index) compared with the listing's; a reparse point anywhere in the
+draft is refused like a symlink. The draft's own text is never normalised: the digest covers its exact bytes.
+
+Usage (from a script elsewhere in the plugin, by path and compiled from source, as spec-layout.py does with its
+_source_spec: a loader whose get_code compiles the file, so no bytecode is read or written):
+    spec = _source_spec("ifs_draft_digest", "<plugin-root>/core/gate/draft_digest.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
 """
 from __future__ import annotations
 
@@ -49,7 +61,11 @@ import hashlib
 import os
 import re
 import stat
+import sys
 from typing import List, Optional, Tuple
+
+WINDOWS = sys.platform == "win32"
+FILE_ATTRIBUTE_REPARSE_POINT = 0x400
 
 CHUNK = 1 << 20
 # Characters a draft name may not hold: they would let two drafts give the same digest lines, or rewrite the
@@ -174,6 +190,81 @@ def _walk(dir_fd: int, prefix: str, out: list) -> None:
                              "files and directories only")
 
 
+def load_paths():
+    """core/gate/ifs_paths.py, the gate's shared module, loaded by path from the directory this file runs from,
+    compiled from source (no bytecode read or written), once per process. The same function as load_paths in
+    ifs-pretool.py, spec-approval-gate.py and review-isolation.py, so in a gate process this module reuses the
+    gate's copy."""
+    path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "ifs_paths.py")
+    mod = sys.modules.get("ifs_gate_paths")
+    if mod is not None and getattr(mod, "__file__", None) == path:
+        return mod
+    try:
+        import _frozen_importlib as bootstrap
+        import _frozen_importlib_external as external
+    except ImportError:
+        import importlib._bootstrap as bootstrap
+        import importlib._bootstrap_external as external
+
+    class SourceOnly(external.SourceFileLoader):
+        def get_code(self, fullname):
+            return self.source_to_code(self.get_data(self.path), self.path)
+
+    spec = bootstrap.spec_from_loader("ifs_gate_paths", SourceOnly("ifs_gate_paths", path))
+    mod = bootstrap.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    sys.modules["ifs_gate_paths"] = mod
+    return mod
+
+
+def _platform(concern: str):
+    """core/platform's public module `concern`, through ifs_paths.platform (load_paths). Any failure, of either
+    load, raises; digest() refuses the draft on it."""
+    return load_paths().platform(concern)
+
+
+def _linked(seen: os.stat_result) -> bool:
+    return stat.S_ISLNK(seen.st_mode) or bool(getattr(seen, "st_file_attributes", 0) & FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def _walk_windows(root: str, prefix: str, out: list, safe_open) -> None:
+    """The Windows form of _walk: entries listed by path (lstat, a reparse point refused like a symlink), each file
+    read through safe_open.open_below (handles, no reparse point between the draft and the file) and its identity
+    compared with the listing's."""
+    here = os.path.join(root, *prefix.split("/")) if prefix else root
+    try:
+        names = sorted(os.listdir(here))
+    except OSError as exc:
+        raise DraftError(f"a directory of the draft cannot be read ({_reason(exc)}: {prefix.rstrip('/') or '.'})")
+    for name in names:
+        rel = prefix + name
+        _check_name(rel)
+        try:
+            seen = os.lstat(os.path.join(here, name))
+        except OSError as exc:
+            raise DraftError(f"the draft's {rel} cannot be read ({_reason(exc)})")
+        if _linked(seen):
+            raise DraftError(f"the draft holds {rel}, a symlink or a special file; a draft holds regular "
+                             "files and directories only")
+        if stat.S_ISDIR(seen.st_mode):
+            _walk_windows(root, rel + "/", out, safe_open)
+        elif stat.S_ISREG(seen.st_mode):
+            try:
+                with safe_open.open_below(root, rel, "rb") as fh:
+                    if tuple(safe_open.identity(fh)) != (seen.st_dev, seen.st_ino):
+                        raise DraftError(f"the draft's {rel} changed while it was read (it is not the file that "
+                                         "was listed)")
+                    digest = hashlib.sha256()
+                    for chunk in iter(lambda: fh.read(CHUNK), b""):
+                        digest.update(chunk)
+            except OSError as exc:
+                raise DraftError(f"the draft's {rel} cannot be read ({_reason(exc)})")
+            out.append((rel, digest.hexdigest()))
+        else:
+            raise DraftError(f"the draft holds {rel}, a symlink or a special file; a draft holds regular "
+                             "files and directories only")
+
+
 def manifest(draft_dir: str) -> Tuple[str, List[Tuple[str, str]]]:
     """(digest, [(path, sha256)] sorted by path) of one traversal of the draft: the digest and the files it
     covers always describe the same reading."""
@@ -185,10 +276,18 @@ def manifest(draft_dir: str) -> Tuple[str, List[Tuple[str, str]]]:
         seen = os.lstat(root)
     except OSError:
         raise DraftError(f"the draft {name} does not exist")
-    if stat.S_ISLNK(seen.st_mode) or not stat.S_ISDIR(seen.st_mode):
+    if _linked(seen) or not stat.S_ISDIR(seen.st_mode):
         raise DraftError(f"the draft {name} is not a directory (a symlink is refused)")
-    top = _open_directory(root, None, "", seen)
     files: list = []
+    if WINDOWS:
+        try:
+            safe_open = _platform("safe_open")
+        except Exception as exc:  # noqa: BLE001 - without the layer no draft can be read safely: refused
+            raise DraftError(f"the draft {name} cannot be read safely on this host ({type(exc).__name__})")
+        _walk_windows(root, "", files, safe_open)
+        files.sort()
+        return digest_of(files), files
+    top = _open_directory(root, None, "", seen)
     try:
         _walk(top, "", files)
     finally:
@@ -200,6 +299,11 @@ def manifest(draft_dir: str) -> Tuple[str, List[Tuple[str, str]]]:
 def digest_of(files: List[Tuple[str, str]]) -> str:
     """The digest of a manifest: the sha256 of its sorted "<path>\t<sha256>\n" lines, UTF-8."""
     return hashlib.sha256("".join(f"{rel}\t{sha}\n" for rel, sha in sorted(files)).encode("utf-8")).hexdigest()
+
+
+def plan_sha256(data: bytes) -> str:
+    """The sha256 hex an approval binds a plan to: CRLF pairs replaced by LF, nothing else changed."""
+    return hashlib.sha256(data.replace(b"\r\n", b"\n")).hexdigest()
 
 
 def digest(draft_dir: str) -> str:

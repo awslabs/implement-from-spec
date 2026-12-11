@@ -206,9 +206,10 @@ on its own files, so a build the change adds is the change's. Maven: `mvn -B -o 
 dependency:tree` with the two logger levels MAVEN_ARGS names, once for the default build and once per profile
 named, read from standard output, with the Maven distribution the project's wrapper names when it is already
 under ~/.m2/wrapper/dists (MAVEN_USER_HOME honoured) in the directory named after its URL, else mvn from PATH
-(made absolute); a .mvn/maven.config or MAVEN_ARGS that builds part of the project only (-N, -pl, -rf, -f) is
-not run, and a tree goal the build configures to list less (scope, includes, excludes, an output file), or
-whose configuration Maven does not print, makes the result partial. Gradle: `gradle --offline
+(made absolute); a .mvn/maven.config or MAVEN_ARGS that builds part of the project only (-N, -pl, -rf, -f), or a
+.mvn/maven.config that is not a readable regular file of at most 64 KiB with one name, is not run, and a tree goal the build
+configures to list less (scope, includes, excludes, an output file), or whose configuration Maven does not print,
+makes the result partial. Gradle: `gradle --offline
 --no-daemon --no-configuration-cache -q --console=plain` with dependency-audit-graph.init.gradle (beside this script),
 which prints the resolution result of every resolvable configuration of every project in lines carrying a
 nonce of the run and, for the run only, reads the Maven and Ivy repositories of the projects and the settings
@@ -265,17 +266,13 @@ import re
 import secrets
 import shlex
 import shutil
-import signal
+import stat
 import subprocess  # nosec B404 - git and the project's build tool run as child processes, by design
 import sys
+import ntpath
 import posixpath
 import tempfile
 import time
-
-try:
-    import fcntl
-except ImportError:  # pragma: no cover - not POSIX; the plugin runs on macOS and Linux
-    fcntl = None  # type: ignore[assignment]
 
 SETTING = "dependency_audit"
 SCRIPTS_DIR = os.path.dirname(os.path.realpath(__file__))
@@ -303,23 +300,31 @@ ATTEMPT_REASON = "pending: an audit of this snapshot started and has not recorde
 COVERAGE_GATE = "dependency-audit-coverage"
 
 
+def _source_spec(name: str, path: str):
+    """The import spec of the plugin's file `path` as module `name`, with a loader that compiles the source and never
+    reads or writes bytecode: no .pyc file, a planted one included, can stand in for the plugin's code, and no
+    __pycache__ is written into the plugin's directory, which is read-only content once installed. A file that cannot
+    be read raises OSError, and one that does not compile SyntaxError, from exec_module, as the standard file loader
+    does. Identical in every script of this directory that loads a sibling by path."""
+    import importlib.machinery
+
+    class SourceOnly(importlib.machinery.SourceFileLoader):
+        def get_code(self, fullname):
+            return self.source_to_code(self.get_data(self.path), self.path)
+
+    return importlib.util.spec_from_loader(name, SourceOnly(name, path))
+
+
 def load_sibling(filename: str, module_name: str, directory: str = SCRIPTS_DIR, inject=None):
     """A script of this directory (or of `directory`), loaded by its path: hyphenated names cannot be imported,
     and under python3 -I this directory is not on sys.path, so a planted module cannot stand in for it.
     `inject` names modules set in the new module before its code runs, so two modules loaded here share one
     instance of a third (one NotRun class, one registry of ecosystems) instead of each loading its own copy."""
     path = os.path.join(directory, filename)
-    spec = importlib.util.spec_from_file_location(module_name, path)
-    if spec is None or spec.loader is None:
-        raise ImportError(f"cannot load {path}")
+    spec = _source_spec(module_name, path)
     module = importlib.util.module_from_spec(spec)
     module.__dict__.update(inject or {})
-    # No __pycache__ in the plugin's directory: an installed plugin is read-only content.
-    previous, sys.dont_write_bytecode = sys.dont_write_bytecode, True
-    try:
-        spec.loader.exec_module(module)
-    finally:
-        sys.dont_write_bytecode = previous
+    spec.loader.exec_module(module)
     return module
 
 
@@ -335,15 +340,37 @@ Stop, NotRun, RefreshFailed = osv.Stop, osv.NotRun, osv.RefreshFailed
 GATE_NAME, INPUT_LIMIT, ID_GRAMMAR, WORD_RE = osv.GATE_NAME, osv.INPUT_LIMIT, osv.ID_GRAMMAR, osv.WORD_RE
 sha256, mib, shown, withheld, safe, safe_path, named_list, time_limit_remedy = \
     osv.sha256, osv.mib, osv.shown, osv.withheld, osv.safe, osv.safe_path, osv.named_list, osv.time_limit_remedy
-inside, fold, nfd, name_rules, read_small, file_sha256 = \
-    osv.inside, osv.fold, osv.nfd, osv.name_rules, osv.read_small, osv.file_sha256
+inside, fold, nfd, name_rules, read_small, read_input, file_sha256 = \
+    osv.inside, osv.fold, osv.nfd, osv.name_rules, osv.read_small, osv.read_input, osv.file_sha256
 state_home, default_cache_dir, private_dir = osv.state_home, osv.default_cache_dir, osv.private_dir
+# The platform layer (core/platform), the one instance the shared module loaded: child processes, links, trusted
+# tool paths. WINDOWS selects the build tool's Windows launch (windows_maven, windows_gradle).
+platform, WINDOWS = osv.platform, osv.WINDOWS
 data_record, data_line, match_package, INVENTORY_MEANING, CLASS_ORDER = \
     osv.data_record, osv.data_line, osv.match_package, osv.INVENTORY_MEANING, osv.CLASS_ORDER
 base_occurrences, gate_status, empty_result = osv.base_occurrences, osv.gate_status, osv.empty_result
-one_line, not_run_line, off_line, status_line, occurrence_line, render_text, render_json = \
-    osv.one_line, osv.not_run_line, osv.off_line, osv.status_line, osv.occurrence_line, osv.render_text, \
-    osv.render_json
+one_line, not_run_line, off_line, status_line, occurrence_line = \
+    osv.one_line, osv.not_run_line, osv.off_line, osv.status_line, osv.occurrence_line
+
+
+MAX_WARNING_SHOWN = 1000
+
+
+def render_text(result: dict) -> str:
+    """The shared text report, with a "Warning: ..." line per result warning after its status line."""
+    text = osv.render_text(result)
+    warnings = result.get("warnings") or []
+    if not warnings:
+        return text
+    head, _, rest = text.partition("\n")
+    return "\n".join([head, *(one_line(f"Warning: {w}") for w in warnings)]) + "\n" + rest
+
+
+def render_json(result: dict) -> bytes:
+    """The shared JSON report, with the result's warnings as "warnings" (an empty list when there is none)."""
+    body = json.loads(osv.render_json(result))
+    body["warnings"] = [w[:MAX_WARNING_SHOWN] for w in result.get("warnings") or []]
+    return (json.dumps(body, indent=2, sort_keys=True, ensure_ascii=True) + "\n").encode("ascii")
 
 
 # ---------------------------------------------------------------- what may appear in a report
@@ -692,13 +719,38 @@ def list_tree(snap, root: str, rev: str) -> list:
     return entries
 
 
+SNAPSHOT_MODULE: list = []
+
+
+def git_program(env, root: str) -> str:
+    """The git the blob reader starts, with env the child's environment (its PATH is searched). POSIX: "git", which
+    exec looks up on PATH, never in the working directory. Windows: review-snapshot.py's lookup
+    (windows_git_program), the one the scripts of this directory share (spec-trace.py and spec-layout.py reach it
+    through git_program): the platform layer's commands.resolve over the absolute PATH entries in order, never the
+    repository or the working directory, only a git that no one but the user or an administrator can change, and
+    never a batch file (git.cmd, git.bat), which cmd.exe would start and whose command line would parse the
+    repository path again. review-snapshot.py is loaded here by its path once, not taken from the caller, so the
+    rule is the sibling's whatever object a caller passes as snap. A refusal is "revision cannot be read"."""
+    if not WINDOWS:
+        return "git"
+    if not SNAPSHOT_MODULE:
+        SNAPSHOT_MODULE.append(load_sibling("review-snapshot.py", "ifs_review_snapshot"))
+    snapshot = SNAPSHOT_MODULE[0]
+    try:
+        return snapshot.windows_git_program(root, env.get("PATH", ""))
+    except snapshot.Failure as exc:
+        raise NotRun("revision cannot be read", f"{shown(exc.message)}: install Git for Windows outside the "
+                                                "repository, its git.exe first on PATH, then run the audit again")
+
+
 class BlobReader:
     """git cat-file --batch: the bytes of blobs exactly as git stores them, one process for a whole revision."""
 
     def __init__(self, snap, root: str) -> None:
-        self.proc = subprocess.Popen(  # nosec B603 B607 - argument list, fixed git subcommand, git from user PATH
-            ["git", *snap.GIT_OPTS, "-C", root, "cat-file", "--batch"],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=snap.git_env())
+        env = snap.git_env()
+        self.proc = subprocess.Popen(  # nosec B603 B607 - argument list, no shell, fixed git subcommand, git_program's git  # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit
+            [git_program(env, root), *snap.GIT_OPTS, "-C", root, "cat-file", "--batch"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
 
     def __enter__(self):
         return self
@@ -745,6 +797,36 @@ def name_clash(paths: list, dest: str):
     return None
 
 
+def tree_name_refusal(path: str, dest: str, windows: bool | None = None):
+    """Why the entry `path` of a revision cannot be written under `dest`, or None when it can. A tree name is
+    "/"-separated and, written out, must stay a name below dest: no absolute path and no empty, "." or ".."
+    component. On Windows a name git would keep as one component can still be read by the file system as more,
+    or as something else, so these are refused too: a "\\" (a second separator, so "..\\x" climbs out), a ":"
+    (a drive, "C:x", or an alternate data stream), and a component Windows reserves or rewrites (a device name such
+    as CON or NUL.txt, a reserved or control character, a trailing dot or space, which Windows strips, so "a." and
+    "a" would be one file) or one that may be an 8.3 short name aliasing another directory written (the platform
+    layer's _winpath rules, which its own opens apply). Whatever passes is then joined to dest and normalised by
+    the host's path rules (ntpath on Windows), and must still lie below dest: the check that holds should a rule
+    above miss a spelling. `windows` defaults to the host's."""
+    windows = WINDOWS if windows is None else windows
+    paths = ntpath if windows else posixpath
+    parts = path.split("/")
+    if not path or paths.isabs(path) or any(p in ("", ".", "..") for p in parts):
+        return "would leave the scratch directory"
+    if windows:
+        if "\\" in path or ":" in path:
+            return "holds a \\ or a :, which Windows reads as a separator, a drive or a data stream"
+        # The platform layer's pure admission rules, imported through the instance the shared module loaded.
+        winpath = importlib.import_module(f"{platform.__name__}._winpath")
+        if any(winpath.reserved_name(p) or winpath.SHORT_NAME_RE.search(p) for p in parts):
+            return "has a component Windows reserves, rewrites or may read as a short name"
+    base = paths.normcase(paths.normpath(dest))
+    target = paths.normcase(paths.normpath(paths.join(dest, *parts)))
+    if not target.startswith(base.rstrip(paths.sep) + paths.sep):
+        return "would leave the scratch directory"
+    return None
+
+
 def materialise(snap, root: str, rev: str, dest: str, max_bytes: int = MAX_REVISION_BYTES,
                 max_files: int = MAX_REVISION_FILES) -> dict:
     """Writes the files and links of `rev` under `dest`, byte for byte. A link is written when it is relative
@@ -761,11 +843,11 @@ def materialise(snap, root: str, rev: str, dest: str, max_bytes: int = MAX_REVIS
                                            f"the limit of {max_files} files or {mib(max_bytes)}: check it out and run "
                                            "`audit --repo` on that working tree")
     for _mode, _oid, _size, path in files + links:
-        parts = path.split("/")
-        if os.path.isabs(path) or any(p in ("", ".", "..") for p in parts):
-            raise NotRun("revision cannot be written", f"an entry of {rev[:12]} would leave the scratch directory: "
-                                                       "check it out and run `audit --repo` on that working tree, "
-                                                       "where git refuses such an entry")
+        refusal = tree_name_refusal(path, dest)
+        if refusal:
+            raise NotRun("revision cannot be written", f"an entry of {rev[:12]} {refusal}: check it out and run "
+                                                       "`audit --repo` on that working tree, where git refuses such "
+                                                       "an entry")
     clash = name_clash([e[3] for e in files + links], dest)
     if clash:
         raise NotRun("revision cannot be written", f"{safe_path(clash[0])} and {safe_path(clash[1])} of {rev[:12]} "
@@ -798,7 +880,10 @@ def materialise(snap, root: str, rev: str, dest: str, max_bytes: int = MAX_REVIS
                 if not inside(os.path.dirname(place), dest):
                     omitted += 1
                     continue
-                os.symlink(pointer, place)
+                # A link on POSIX; on Windows, where creating one needs Developer Mode or elevation, a private copy
+                # of the file it points at inside dest, verified by size and SHA-256 (a link to a directory, or one
+                # that leaves dest, cannot be a copy and is omitted).
+                platform.secure_fs.link_or_copy(pointer, place, dest)
                 written.append(place)
             except OSError:
                 omitted += 1
@@ -1068,7 +1153,10 @@ def wrapper_distribution(project_dir: str, repo, environ) -> str | None:
     the same file name downloaded from another URL is another distribution and is not used. The wrapper
     script itself is never run: it would download a missing distribution, and it is a program inside the
     repository. The wrapper deletes the archive after unpacking, so a distributionSha256Sum cannot be checked
-    again here."""
+    again here. The launcher found must pass the platform layer's trust check (commands.trust_problem: outside the
+    repository and the working directory, and neither it, its directory nor a directory above it changeable by
+    another user), as a tool found on PATH must: a cached launcher that fails it stops the audit instead of running,
+    and instead of the audit falling back to another Maven, which may not build the project as the wrapper would."""
     data = read_small(os.path.join(project_dir, ".mvn", "wrapper", "maven-wrapper.properties"), 65536)
     url = _read_property(data.decode("utf-8", "replace"), "distributionUrl") if data else None
     name = WRAPPER_DIST_RE.match(url.rsplit("/", 1)[-1]) if url else None
@@ -1079,15 +1167,38 @@ def wrapper_distribution(project_dir: str, repo, environ) -> str | None:
     dists = os.path.join(home, "wrapper", "dists")
     try:
         launcher = os.path.join(dists, f"apache-maven-{version}-bin", java_uri_hash(url), f"apache-maven-{version}",
-                                "bin", "mvn")
+                                "bin", MAVEN_LAUNCHER)
     except ValueError:  # a URL Python cannot split, for instance a bad port: no directory is named after it
         launcher = None
-    for path in (launcher, os.path.join(dists, f"apache-maven-{version}", shell_hash(url), "bin", "mvn")):
+    for path in (launcher, os.path.join(dists, f"apache-maven-{version}", shell_hash(url), "bin", MAVEN_LAUNCHER)):
         if path is None:
             continue
-        if os.path.isfile(path) and os.access(path, os.X_OK) and not (repo and inside(path, repo)):
-            return path
+        if not (os.path.isfile(path) and os.access(path, os.X_OK)) or (repo and inside(path, repo)):
+            continue
+        problem = platform.commands.trust_problem(path, repo)
+        if problem:
+            raise NotRun("build tool missing", f"the wrapper's Maven distribution {shown(path)} is refused "
+                                               f"({shown(problem)}): make it and the directories above it changeable "
+                                               "by you alone, or run the wrapper once with MAVEN_USER_HOME naming a "
+                                               "directory that is, then run the audit again")
+        return path
     return None
+
+
+# The batch files the Maven and Gradle wrappers ship beside their POSIX scripts, which PowerShell and cmd.exe run
+# on Windows; Git Bash runs the scripts themselves.
+WRAPPER_BATCH_FILES = {"mvnw": "mvnw.cmd", "gradlew": "gradlew.bat"}
+
+
+def run_text(command: str, args: str) -> str:
+    """`command args` quoted as a remedy names it. `command` is a build tool's name or a wrapper's POSIX form
+    (./mvnw, ./gradlew). On Windows a wrapper is named first in the batch-file form PowerShell and cmd.exe run,
+    then in the POSIX form Git Bash runs, because the remedy cannot tell which shell the user types it into; the
+    host the audit runs on chooses, as it chooses the launcher (MAVEN_LAUNCHER, GRADLE_LAUNCHER)."""
+    script = command[len("./"):] if command.startswith("./") else None
+    if not (WINDOWS and script in WRAPPER_BATCH_FILES):
+        return f"`{command} {args}`"
+    return f"`.\\{WRAPPER_BATCH_FILES[script]} {args}` (`{command} {args}` in Git Bash)"
 
 
 def find_maven(project_dir: str, repo, environ) -> tuple:
@@ -1098,24 +1209,149 @@ def find_maven(project_dir: str, repo, environ) -> tuple:
     distribution = wrapper_distribution(project_dir, repo, environ) if has_wrapper else None
     if distribution:
         return distribution, "the wrapper's distribution"
-    found = shutil.which("mvn", path=absolute_path(environ))
+    found = path_tool("mvn", environ, repo)
     if found and repo and inside(found, repo):
         raise NotRun("build tool missing", f"the mvn on PATH ({shown(found)}) resolves inside the repository and is "
                                            "never run: install Maven outside it")
     if found:
         return found, "PATH"
     if has_wrapper:
-        raise NotRun("wrapper not provisioned", f"run `./mvnw -v` in {shown(project_dir)} once with network access, "
-                                                "then the audit again")
+        raise NotRun("wrapper not provisioned", f"run {run_text('./mvnw', '-v')} in {shown(project_dir)} once with "
+                                                "network access, then the audit again")
     raise NotRun("build tool missing", "install Maven (/implement-from-spec:setup offers it), then run the audit again")
 
 
 def absolute_path(environ) -> str:
     """PATH with every entry made absolute against this process's directory, an empty one included, as a
     shell here resolves it: a relative entry would otherwise name one directory when the tool is looked up
-    and another once the build tool runs in the project."""
-    entries = [os.path.abspath(entry or os.curdir) for entry in environ.get("PATH", os.defpath).split(os.pathsep)]
+    and another once the build tool runs in the project. Each entry is first unquoted as the platform layer reads
+    PATH (commands.path_entry), so a quoted directory, which Windows allows, is not joined to this directory.
+    commands.path_entries is not used: it drops the empty entry, which a shell here reads as this directory."""
+    entries = [os.path.abspath(platform.commands.path_entry(entry) or os.curdir)
+               for entry in environ.get("PATH", os.defpath).split(os.pathsep)]
     return os.pathsep.join(dict.fromkeys(entries))
+
+
+# The launchers of the build tools' distributions: the POSIX scripts, or on Windows the batch files the same
+# distributions ship (bin\\mvn.cmd, bin\\gradle.bat).
+MAVEN_LAUNCHER = "mvn.cmd" if WINDOWS else "mvn"
+GRADLE_LAUNCHER = "gradle.bat" if WINDOWS else "gradle"
+# How the Gradle wrapper is started on Windows without its batch file: gradlew.bat's own java command, its
+# DEFAULT_JVM_OPTS and application name, with the wrapper jar on the class path and the wrapper's main class named
+# (GradleWrapperMain in package org.gradle.wrapper, which finds gradle-wrapper.properties beside the jar; gradlew,
+# gradlew.bat and platforms/core-runtime/wrapper-main in github.com/gradle/gradle, read 2026-12-02). A gradlew that
+# names the jar with -jar starts the same class through the jar's manifest. JAVA_OPTS and GRADLE_OPTS, which the
+# batch file expands unquoted, are not read.
+GRADLE_WRAPPER_JAR = os.path.join("gradle", "wrapper", "gradle-wrapper.jar")
+GRADLE_WRAPPER_MAIN = "org.gradle.wrapper.GradleWrapperMain"
+GRADLE_WRAPPER_JVM_ARGS = ("-Dfile.encoding=UTF-8", "-Xmx64m", "-Xms64m", "-Dorg.gradle.appname=gradlew")
+
+
+def path_tool(name: str, environ, repo):
+    """The build tool `name` from PATH (absolute_path), None when there is none. POSIX: shutil.which. Windows: the
+    platform layer's resolve, which tries the fixed suffixes .exe, .com, .cmd and .bat (never PATHEXT, which a
+    repository's settings could set) and refuses a candidate another user can change. On both hosts the first
+    tool on PATH is returned wherever it lies, and the callers refuse one that resolves inside the repository
+    (osv.inside, which also compares by identity), so a tool planted in the repository stops the audit with the
+    same remedy on every host instead of being passed over on Windows alone. `repo` is kept for that contract."""
+    if not WINDOWS:
+        return shutil.which(name, path=absolute_path(environ))
+    try:
+        return platform.commands.resolve(name, absolute_path(environ).split(os.pathsep)).path
+    except platform.PlatformError as exc:
+        if str(exc).endswith(" not found"):
+            return None
+        raise NotRun("build tool missing", f"{shown(exc)}: install the build tool outside the repository "
+                                           "(/implement-from-spec:setup offers it), then run the audit again")
+
+
+def launch(tool: str, args: list) -> list:
+    """The argument vector that starts `tool` with `args`. On Windows a .cmd or .bat launcher runs through cmd.exe
+    whatever the caller asks, so its arguments must hold none of the characters cmd.exe interprets (the platform
+    layer's batch rule); one that does stops the audit instead of reaching cmd.exe."""
+    if not WINDOWS:
+        return [tool, *args]
+    kind = platform.commands.batch_kind(tool)
+    try:
+        return platform.commands.argv(platform.commands.Tool(tool, kind), args)
+    except platform.Refused as exc:
+        raise NotRun("build tool failed", f"{shown(exc)}: run the audit from a directory, and with a HOME and "
+                                          "profile names, free of those characters")
+
+
+def gradle_launch(tool: str, source: str, project_dir: str, repo, environ, args: list) -> list:
+    """The argument vector of a Gradle run. On POSIX, and on Windows without a wrapper, the launcher itself
+    (launch). On Windows with a wrapper whose distribution is installed (find_gradle checked it), the wrapper's
+    main class on a trusted Java, so no batch file runs: the same distribution then configures the build, since
+    the wrapper reads the same gradle-wrapper.properties and finds it installed. The wrapper jar is the project's
+    own file, as its build scripts are, which Gradle runs in either form."""
+    if not (WINDOWS and source == "the wrapper's distribution"):
+        return launch(tool, args)
+    jar = os.path.join(project_dir, GRADLE_WRAPPER_JAR)
+    try:
+        regular = stat.S_ISREG(os.lstat(jar).st_mode)
+    except OSError:
+        regular = False
+    if not regular:
+        raise NotRun("wrapper not provisioned", f"{shown(jar)} is missing or not a regular file: run "
+                                                f"{run_text('./gradlew', '--version')} in {shown(project_dir)} once, "
+                                                "then the audit again")
+    # launch, so a java that resolves to a .cmd or .bat wrapper (a shim on PATH) gets the batch rule as any launcher
+    return launch(trusted_java(environ, repo), [*GRADLE_WRAPPER_JVM_ARGS, "-cp", jar, GRADLE_WRAPPER_MAIN, *args])
+
+
+def gradle_launched(source: str) -> str:
+    """How the audit's record of a Gradle run names what gradle_launch started, before Gradle's own arguments. On
+    Windows with a wrapper: java with the wrapper's main class, its JVM options and the jar relative to the project,
+    where the run starts (the record names java and the init script by name only, as it names gradle). Elsewhere
+    gradle: on POSIX with a wrapper the wrapper's distribution's own bin/gradle ran, not ./gradlew, and without a
+    wrapper gradle from PATH ran; the record's path names which file that was. On Windows every Gradle run has
+    JAVA_HOME set to the trusted Java's home (gradle_environ), which the record's "java_home" names."""
+    if not (WINDOWS and source == "the wrapper's distribution"):
+        return "gradle"
+    return " ".join(["java", *GRADLE_WRAPPER_JVM_ARGS, "-cp", GRADLE_WRAPPER_JAR, GRADLE_WRAPPER_MAIN])
+
+
+def trusted_java(environ, repo) -> str:
+    """The java every Gradle run on Windows uses, as gradlew.bat and gradle.bat find it: JAVA_HOME's bin when
+    JAVA_HOME is set, else PATH; resolved by the platform layer, so it lies outside the repository and no other user
+    can change it."""
+    home = environ.get("JAVA_HOME", "")
+    dirs = [os.path.join(home, "bin")] if home else absolute_path(environ).split(os.pathsep)
+    try:
+        return platform.commands.resolve("java", dirs, repo=repo).path
+    except platform.PlatformError as exc:
+        where = "JAVA_HOME" if home else "PATH"
+        raise NotRun("build tool missing", f"no usable java on {where} to run Gradle with "
+                                           f"({shown(exc)}): install a JDK outside the repository and set "
+                                           "JAVA_HOME to it, then run the audit again")
+
+
+def trusted_java_home(environ, repo) -> str:
+    """The JDK home of trusted_java: the directory above the bin directory its java lies in once links are
+    resolved (Oracle's C:\\ProgramData\\Oracle\\Java\\javapath holds links into a JDK's bin). gradle.bat, which
+    runs where the build runs, starts %JAVA_HOME%\\bin\\java.exe when JAVA_HOME is set and otherwise a bare java.exe,
+    which cmd.exe looks for in the current directory, the project, before PATH; so every Windows Gradle run gets
+    this home (gradle_environ). A java outside a bin directory names no home, and stops the audit."""
+    java = os.path.realpath(trusted_java(environ, repo))
+    bin_dir = os.path.dirname(java)
+    if os.path.basename(bin_dir).lower() != "bin":
+        raise NotRun("build tool missing", f"the java Gradle would run with ({shown(java)}) is not in a JDK's bin "
+                                           "directory: set JAVA_HOME to a JDK installed outside the repository, then "
+                                           "run the audit again")
+    return os.path.dirname(bin_dir)
+
+
+def gradle_environ(environ, repo) -> dict:
+    """The environment of a Gradle run: tool_environ, and on Windows JAVA_HOME set to the trusted Java's home
+    (trusted_java_home) under that one spelling, so neither gradle.bat nor the wrapper's main class can start a java
+    from the project directory."""
+    child = tool_environ(environ, repo)
+    if WINDOWS:
+        home = trusted_java_home(environ, repo)
+        child = {k: v for k, v in child.items() if k.upper() != "JAVA_HOME"}
+        child["JAVA_HOME"] = home
+    return child
 
 
 def tool_environ(environ, repo) -> dict:
@@ -1134,54 +1370,60 @@ def build_log(repo, label: str) -> str:
         with contextlib.suppress(OSError):
             os.unlink(os.path.join(directory, name))
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S")
-    fd, path = tempfile.mkstemp(dir=directory, prefix=f"build-{stamp}-{label}-", suffix=".log")  # 0600, a new name
-    os.close(fd)
-    return path
+    return osv.new_private_file(directory, f"build-{stamp}-{label}-", ".log")  # the user's alone, a new name
 
 
 def run_build_tool(argv: list, cwd: str, timeout: float, log: str, environ) -> tuple:
-    """(exit code, output): the child gets an argument list and no shell, closed standard input and its own
-    process group, and writes to `log`, never to a pipe a surviving grandchild could hold open. At the time
-    limit, or when the output passes its limit, the whole group is killed and the code is 'time limit' or
-    'output limit'."""
-    fd = os.open(log, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0))
+    """(exit code, output): the child gets an argument list and no shell, closed standard input, and runs under the
+    platform layer's process control (core/platform/process.py), which ends its whole tree: on POSIX its own session and
+    process group, killed at a limit and, after it exits, for what it left running in the group (also where os.waitid is
+    missing, as on macOS before Python 3.13); on Windows a Job object it is assigned to before it runs. Standard output
+    goes to `log` and standard error to a private sibling, never to a pipe a surviving grandchild could hold open; the
+    error output is then appended to `log`, so the log and the text the problems are read from hold both, as when they
+    shared one file. At the time limit, or when either output reaches MAX_BUILD_OUTPUT_BYTES, the code is 'time limit'
+    or 'output limit'. The layer's file-size limit is switched off (file_size_limit=False): it would apply to every file
+    the build writes, and Maven and Gradle legitimately write archives larger than the output limit into their local
+    repositories and caches, so the outputs are bounded on every host as on Windows, by the checks and by reading at
+    most the limit."""
+    limit = MAX_BUILD_OUTPUT_BYTES
+    errors = log[:-len(".log")] + ".err" if log.endswith(".log") else log + ".err"
+    osv.new_private_sibling(errors)
     try:
         try:
-            # Argument list of the build tool's absolute path outside the repository and fixed arguments, no shell
-            # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit
-            proc = subprocess.Popen(  # nosec B603 - argument list, absolute tool path outside the repo, fixed args
-                argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=fd, stderr=subprocess.STDOUT, env=dict(environ),
-                start_new_session=True)
-        except OSError as exc:
-            raise NotRun("build tool missing", f"{shown(argv[0])} did not start ({exc.strerror}): install the build "
+            outcome = platform.process.run(list(argv), cwd, dict(environ), timeout, output_limit=limit,
+                                           stdout_path=log, stderr_path=errors, file_size_limit=False)
+        except platform.PlatformError as exc:
+            cause = exc.__cause__ if isinstance(exc.__cause__, OSError) else exc
+            why = cause.strerror if isinstance(cause, OSError) and cause.strerror else str(cause)
+            raise NotRun("build tool missing", f"{shown(argv[0])} did not start ({why}): install the build "
                                                "tool again (/implement-from-spec:setup offers it), then run the audit "
                                                "again")
-        deadline, code = time.monotonic() + timeout, None
-        while code is None:
-            try:
-                code = proc.wait(timeout=0.2)
-            except subprocess.TimeoutExpired:
-                over = "output limit" if os.fstat(fd).st_size > MAX_BUILD_OUTPUT_BYTES else \
-                    "time limit" if time.monotonic() > deadline else None
-                if over:
-                    # Not yet reaped, so its id is still its group's: the kill cannot reach another process.
-                    with contextlib.suppress(OSError):
-                        os.killpg(proc.pid, signal.SIGKILL)
-                    proc.wait()
-                    code = over
-        # What the build left running in its group is ended before its output is read: it could go on writing
-        # the output or the project. The leader is reaped, but a group's id is not reused while a member of
-        # the group remains (POSIX), so the kill reaches only those; with none left it finds no group.
-        with contextlib.suppress(OSError):
-            os.killpg(proc.pid, signal.SIGKILL)
-        if code not in ("time limit", "output limit") and os.fstat(fd).st_size > MAX_BUILD_OUTPUT_BYTES:
-            code = "output limit"  # written faster than the checks above ran, and read only in part
-        os.lseek(fd, 0, os.SEEK_SET)
-        with os.fdopen(os.dup(fd), "rb") as fh:
-            text = fh.read(MAX_BUILD_OUTPUT_BYTES).decode("utf-8", "replace")
+        record_leftover(os.path.basename(argv[0]), outcome)
+        code = outcome.returncode if outcome.status == "exited" else outcome.status
+        # The layer bounds each stream on its own; the parsers read both as one text of at most the limit, so a pair
+        # that passes it together is the output limit, never a cut text with the build's own exit code.
+        if outcome.status == "exited" and len(outcome.stdout) + len(outcome.stderr) > limit:
+            code = "output limit"
+        output = outcome.stdout + outcome.stderr[:max(0, limit - len(outcome.stdout))]
+        if outcome.stderr:
+            with open(log, "ab") as fh:
+                fh.write(outcome.stderr)
     finally:
-        os.close(fd)
-    return code, text
+        with contextlib.suppress(OSError):
+            os.unlink(errors)
+    return code, output.decode("utf-8", "replace")
+
+
+# What a build tool run's process teardown could not end or check (process.Outcome.leftover; Windows only, POSIX
+# reports none), one "<tool>: <what>" sentence per run, collected over one audit (run_audit empties it first and
+# puts it in the result as "warnings"). A warning on the report and in its JSON, never a status: the audit's own
+# result stands. Also written to standard error as it happens, so an exit that prints no report does not drop it.
+WARNINGS: list = []
+
+
+def record_leftover(tool: str, outcome) -> None:
+    """Adds the outcome's leftover to WARNINGS and standard error (process.report_leftover, the one reporter)."""
+    platform.process.report_leftover("dependency-audit", WARNINGS, tool, outcome)
 
 
 def tree_problem(parsed: dict, online: str, log: str):
@@ -1259,7 +1501,21 @@ def maven_narrowing(project_dir: str, environ) -> None:
     directory = os.path.abspath(project_dir)
     while True:
         if os.path.isdir(os.path.join(directory, ".mvn")):
-            data = read_small(os.path.join(directory, ".mvn", "maven.config"), 65536)
+            config = os.path.join(directory, ".mvn", "maven.config")
+            data, why = read_input(config, 65536)
+            # read_input refuses a missing file and one it will not read alike. Maven reads a link, and a file
+            # the audit cannot read may hold an option it would refuse, so anything there but a readable regular
+            # file under the limit stops the audit as such an option does. A file with a second name is read by
+            # Maven too, but may be a file outside the repository: refused by its own name (osv.read_input).
+            if why == osv.HARD_LINKED:
+                raise NotRun("partial coverage", f".mvn/maven.config {HARD_LINKED_INPUT}, so the options it passes "
+                                                 "are not the project's to check: replace it with a regular file "
+                                                 "of at most 64 KiB, then run the audit again")
+            if data is None and os.path.lexists(config):
+                raise NotRun("partial coverage", ".mvn/maven.config is a link, not a regular file, unreadable or "
+                                                 "over 64 KiB, so the options it passes cannot be checked for one "
+                                                 "that makes Maven build only part of the project: replace it with "
+                                                 "a regular file of at most 64 KiB, then run the audit again")
             if data:
                 sources.append((".mvn/maven.config", data.decode("utf-8", "replace")))
             break
@@ -1336,7 +1592,7 @@ def maven_inventory(project_dir: str, repo, profiles: list, timeout: float, envi
             break
         log = build_log(repo, label)
         logs.append(log)
-        argv = [tool, *MAVEN_ARGS, *(["-P", profile] if profile else []), "dependency:tree"]
+        argv = launch(tool, [*MAVEN_ARGS, *(["-P", profile] if profile else []), "dependency:tree"])
         code, text = run_build_tool(argv, project_dir, limit, log, child)
         parsed = parse_maven_output(text)
         info = info or parsed["info"]
@@ -1614,7 +1870,10 @@ def gradle_notes(parsed: dict) -> list:
 
 
 def _read_property(text: str, key: str):
-    """One value of a Java properties file, its backslash escapes undone (`https\\://` is `https://`)."""
+    """One value of a Java properties file, its backslash escapes undone (`https\\://` is `https://`). A line ends
+    at \\n, \\r\\n or \\r, as java.util.Properties reads it: a wrapper file checked out with CRLF line ends (git's
+    core.autocrlf on Windows) names the same URL."""
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
     found = re.search(rf"^[ \t]*{re.escape(key)}[ \t]*[=:][ \t]*(\S+)[ \t]*$", text, re.M)
     return re.sub(r"\\(.)", r"\1", found.group(1)) if found else None
 
@@ -1642,7 +1901,11 @@ def gradle_wrapper_distribution(project_dir: str, repo, environ) -> str | None:
     another URL is another distribution. With a distributionSha256Sum, an archive the wrapper left there must
     have that digest; the wrapper deletes it once installed, and checked it before unpacking. A wrapper that
     keeps its distribution anywhere but the Gradle user home gives None: that
-    copy would be a program inside the project."""
+    copy would be a program inside the project. The launcher found must pass the platform layer's trust check
+    (commands.trust_problem: outside the repository and the working directory, and neither it, its directory
+    nor a directory above it changeable by another user), as a tool found on PATH must: a cached launcher that
+    fails it stops the audit instead of running, and instead of the audit falling back to the gradle on PATH,
+    which may not configure the build as the wrapper's distribution would."""
     data = read_small(os.path.join(project_dir, GRADLE_WRAPPER_PROPERTIES), 65536)
     text = data.decode("utf-8", "replace") if data else ""
     url = _read_property(text, "distributionUrl")
@@ -1666,10 +1929,17 @@ def gradle_wrapper_distribution(project_dir: str, repo, environ) -> str | None:
     archive = os.path.join(zips, digest, name)
     if expected and os.path.lexists(archive) and file_sha256(archive) != expected.lower():
         return None
-    pattern = os.path.join(glob.escape(os.path.join(unpacked, digest)), "*", "bin", "gradle")
+    pattern = os.path.join(glob.escape(os.path.join(unpacked, digest)), "*", "bin", GRADLE_LAUNCHER)
     for tool in sorted(glob.glob(pattern)):
-        if os.path.isfile(tool) and os.access(tool, os.X_OK) and not (repo and inside(tool, repo)):
-            return tool
+        if not (os.path.isfile(tool) and os.access(tool, os.X_OK)) or (repo and inside(tool, repo)):
+            continue
+        problem = platform.commands.trust_problem(tool, repo)
+        if problem:
+            raise NotRun("build tool missing", f"the wrapper's Gradle distribution {shown(tool)} is refused "
+                                               f"({shown(problem)}): make it and the directories above it changeable "
+                                               "by you alone, or run the wrapper once with GRADLE_USER_HOME naming a "
+                                               "directory that is, then run the audit again")
+        return tool
     return None
 
 
@@ -1681,9 +1951,9 @@ def find_gradle(project_dir: str, repo, environ) -> tuple:
         distribution = gradle_wrapper_distribution(project_dir, repo, environ)
         if distribution:
             return distribution, "the wrapper's distribution"
-        raise NotRun("wrapper not provisioned", f"run `./gradlew --version` in {shown(project_dir)} once with "
-                                                "network access, then the audit again")
-    found = shutil.which("gradle", path=absolute_path(environ))
+        raise NotRun("wrapper not provisioned", f"run {run_text('./gradlew', '--version')} in {shown(project_dir)} "
+                                                "once with network access, then the audit again")
+    found = path_tool("gradle", environ, repo)
     if found and repo and inside(found, repo):
         raise NotRun("build tool missing", f"the gradle on PATH ({shown(found)}) resolves inside the repository and "
                                            "is never run: install Gradle outside it")
@@ -1697,7 +1967,7 @@ def gradle_problem(code, text: str, parsed: dict, project: str, log: str, timeou
     """(category, remedy) of a Gradle run that gave no complete result. A failed build is categorised from
     fixed phrases of Gradle's messages, an incomplete graph from what the init script printed; no line of the
     output is copied (a repository URL in it may carry a credential)."""
-    online = f"run `{command} help` in {shown(project)} once with network access, then the audit again"
+    online = f"run {run_text(command, 'help')} in {shown(project)} once with network access, then the audit again"
     if code == "time limit":
         return "time limit", time_limit_remedy(f"the build tool did not finish within {int(timeout)} seconds")
     if code == "output limit":
@@ -1728,7 +1998,7 @@ def gradle_problem(code, text: str, parsed: dict, project: str, log: str, timeou
             why += (" or a module without metadata in a repository the audit reads without its artefact-only "
                     f"metadata source ({named_list(repository_names(parsed['narrowed']))}), whose dependencies "
                     "no metadata lists: publish it with a POM or Gradle module metadata")
-        return "partial coverage", (f"{count} dependencies did not resolve offline: run `{command} {tasks}` in "
+        return "partial coverage", (f"{count} dependencies did not resolve offline: run {run_text(command, tasks)} in "
                                     f"{shown(project)} once with network access, then the audit again; one that "
                                     f"still does not resolve is {why}")
     failed = sum(len(m["failed"]) for m in parsed["modules"])
@@ -1786,14 +2056,16 @@ def gradle_inventory(project_dir: str, repo, timeout: float, environ, label: str
             raise NotRun("scratch directory refused", "the temporary directory resolves inside the repository: "
                                                       "unset TMPDIR")
         nonce = secrets.token_hex(16)
-        argv = [tool, *GRADLE_ARGS, "--project-cache-dir", os.path.join(scratch, "project-cache"),
-                "-I", GRADLE_INIT_SCRIPT, f"-D{NONCE_PROPERTY}={nonce}", f"-D{SCRATCH_PROPERTY}={scratch}",
-                GRADLE_TASK]
-        code, text = run_build_tool(argv, project_dir, timeout, log, tool_environ(environ, repo))
+        child = gradle_environ(environ, repo)
+        argv = gradle_launch(tool, source, project_dir, repo, environ, [
+            *GRADLE_ARGS, "--project-cache-dir", os.path.join(scratch, "project-cache"), "-I", GRADLE_INIT_SCRIPT,
+            f"-D{NONCE_PROPERTY}={nonce}", f"-D{SCRATCH_PROPERTY}={scratch}", GRADLE_TASK])
+        code, text = run_build_tool(argv, project_dir, timeout, log, child)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
     parsed = parse_gradle_output(text, nonce)
     complete = parsed["complete"] and code == 0
+    # What a remedy tells the user to run (run_text); the record names what the audit started (gradle_launched)
     command = "./gradlew" if source == "the wrapper's distribution" else "gradle"
     return {"modules": [dict(m, tool="Gradle") for m in parsed["modules"] if m["parsed"] or m["nodes"]],
             "complete": complete,
@@ -1803,8 +2075,10 @@ def gradle_inventory(project_dir: str, repo, timeout: float, environ, label: str
             "info": {"tool": "Gradle", "path": tool, "source": source, "log": log,
                      "version": safe(parsed["info"]["gradle"], TOOL_VERSION_RE, "version"),
                      "java": safe(parsed["info"]["java"], TOOL_VERSION_RE, "version"),
-                     "command": (f"{command} {' '.join(GRADLE_ARGS)} -I {os.path.basename(GRADLE_INIT_SCRIPT)} "
-                                 f"{GRADLE_TASK} (project cache and build directories in a scratch directory)")}}
+                     **({"java_home": child["JAVA_HOME"]} if WINDOWS else {}),
+                     "command": (f"{gradle_launched(source)} {' '.join(GRADLE_ARGS)} "
+                                 f"-I {os.path.basename(GRADLE_INIT_SCRIPT)} {GRADLE_TASK} "
+                                 "(project cache and build directories in a scratch directory)")}}
 
 
 def resolve_tree(snap, ctx: dict, rev, label: str) -> tuple:
@@ -2058,11 +2332,16 @@ def resolve_base(snap, ctx: dict) -> tuple:
 PYPI = pypi.PYPI
 
 
+# How a report names a repository input refused for its second name (osv.read_input).
+HARD_LINKED_INPUT = "has another name (a hard link), which can be a file outside the repository"
+
+
 class WorkTreeFiles:
     """The working tree's files for the PyPI inventory: the paths a candidate holds (worktree_files) and a reader
     that reads nothing else: a path that is not one of them (a git-ignored file, a file inside .git) is refused,
     a link is followed only to another of them, and the file is opened without following a link, at most
-    INPUT_LIMIT bytes. The check is made on names, so it cannot stop a process that changes the working tree while
+    INPUT_LIMIT bytes, and refused when it has a second name (osv.read_input: a hard link can name a file outside
+    the repository that no check on names sees). The check is made on names, so it cannot stop a process that changes the working tree while
     the audit reads it (the user's own processes, TM-34)."""
 
     def __init__(self, snap, root: str, git: bool) -> None:
@@ -2084,7 +2363,9 @@ class WorkTreeFiles:
             return None, "is a link that leaves the repository"
         if target not in self.paths or pypi.in_git_dir(target):
             return None, "is a link to a file that is not one of the candidate's files"
-        data = read_small(os.path.join(self.real_root, *target.split("/")))
+        data, why = read_input(os.path.join(self.real_root, *target.split("/")))
+        if why == osv.HARD_LINKED:
+            return None, HARD_LINKED_INPUT
         return (data, None) if data is not None else (None, f"is not a regular file of at most {mib(INPUT_LIMIT)}")
 
     def close(self) -> None:
@@ -2427,6 +2708,7 @@ def run_audit(snap, ctx: dict, store: Store) -> dict:
     with whatever was established before it. With two ecosystems each runs on its own: one that cannot run
     counts as an incomplete result, the other's findings stay, and the result is complete only when both are.
     `store` is the Maven store; ctx["stores"] holds the others."""
+    del WARNINGS[:]
     result = empty_result(ctx.get("snapshot_id"))
     result["accepted_ids"] = sorted(ctx["accept"])
     ecosystems = ctx.get("ecosystems") or [MAVEN]
@@ -2451,6 +2733,7 @@ def run_audit(snap, ctx: dict, store: Store) -> dict:
         assemble(result, ctx, sides)
     except NotRun as exc:
         result["status"], result["problem"] = "not-run", [exc.category, exc.remedy]
+    result["warnings"] = list(WARNINGS)
     result["status_line"] = status_line(result)
     return result
 
@@ -2626,13 +2909,16 @@ def recorded_options(command: str) -> dict:
     record (`dependency-audit.py audit [--ecosystem V] [--for-stack S] --snapshot DIR ...`) or the record
     review-prepare.py writes when the registration itself failed (`python3 -I <path>/dependency-audit.py register
     --gate dependency-audit [--ecosystem V] [--for-stack S] --snapshot DIR`). Only the words before --snapshot are
-    split: the directory is recorded as printed, not quoted. A value that is not a valid one reads as not given."""
+    split: the directory is recorded as printed, not quoted. A value that is not a valid one reads as not given.
+    On Windows the script's path in a record has backslashes (quoted, so the split keeps them), so its name is
+    taken after either separator there."""
     head = command.split(" --snapshot ", 1)[0]
     try:
         words = shlex.split(head)
     except ValueError:
         return {}
-    at = next((n for n, word in enumerate(words) if posixpath.basename(word) == "dependency-audit.py"), None)
+    basename = ntpath.basename if WINDOWS else posixpath.basename
+    at = next((n for n, word in enumerate(words) if basename(word) == "dependency-audit.py"), None)
     if at is None or words[at + 1:at + 2] not in (["audit"], ["register"]):
         return {}
     rest, found = words[at + 2:], {}

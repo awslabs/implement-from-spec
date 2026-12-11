@@ -65,21 +65,29 @@ TF_REVIEWER = "implement-from-spec:reviewing-terraform-security"
 EXIT_OK, EXIT_ERROR, EXIT_CHANGED, EXIT_USAGE = 0, 1, 3, 64
 
 
+def _source_spec(name: str, path: str):
+    """The import spec of the plugin's file `path` as module `name`, with a loader that compiles the source and never
+    reads or writes bytecode: no .pyc file, a planted one included, can stand in for the plugin's code, and no
+    __pycache__ is written into the plugin's directory, which is read-only content once installed. A file that cannot
+    be read raises OSError, and one that does not compile SyntaxError, from exec_module, as the standard file loader
+    does. Identical in every script of this directory that loads a sibling by path."""
+    import importlib.machinery
+
+    class SourceOnly(importlib.machinery.SourceFileLoader):
+        def get_code(self, fullname):
+            return self.source_to_code(self.get_data(self.path), self.path)
+
+    return importlib.util.spec_from_loader(name, SourceOnly(name, path))
+
+
 def load_sibling(filename: str, module_name: str):
     """A script of this directory, loaded by its path (works under python3 -I, which keeps this directory off
     sys.path): review-snapshot.py, which owns the candidate, and spec-trace.py, which owns which files are
     specification files."""
     path = os.path.join(os.path.dirname(os.path.realpath(__file__)), filename)
-    spec = importlib.util.spec_from_file_location(module_name, path)
-    if spec is None or spec.loader is None:
-        raise ImportError(f"cannot load {path}")
+    spec = _source_spec(module_name, path)
     module = importlib.util.module_from_spec(spec)
-    # No __pycache__ in the plugin's directory: an installed plugin is read-only content.
-    previous, sys.dont_write_bytecode = sys.dont_write_bytecode, True
-    try:
-        spec.loader.exec_module(module)
-    finally:
-        sys.dont_write_bytecode = previous
+    spec.loader.exec_module(module)
     return module
 
 

@@ -1,0 +1,4264 @@
+{
+ "format": 1,
+ "about": [
+  "The PowerShell allowlist of core/gate/ps_analysis.py. aliases: the engine's built-in aliases on Windows (PowerShell's InitialSessionState.BuiltInAliases, github.com/PowerShell/PowerShell, src/System.Management.Automation/engine/InitialSessionState.cs, read 2026-12-02); edition_dependent: names whose meaning differs between Windows PowerShell 5.1 and PowerShell 7 (aliases only 5.1 defines, and curl and wget, aliases of Invoke-WebRequest in 5.1 and native programs in 7), never resolved",
+  "cmdlets: the entries permitted before approval, with their parameters, aliases and positions from Microsoft Learn's cmdlet reference for PowerShell 5.1 and 7.5 (learn.microsoft.com/powershell/module, read 2026-12-02), the union of both editions. Parameter kinds: read-path and write-path (a file-system path the cmdlet reads or writes), write-name (New-Item -Name, joined to -Path), switch, value, restricted (only the listed values), refused",
+  "grammar_7: the syntax PowerShell 7 parses and Windows PowerShell 5.1 does not, or parses as something else (learn.microsoft.com/powershell/scripting/whats-new/differences-from-windows-powershell, section Language changes, and learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_operators and about_functions_advanced_methods, read 2026-12-03). node and form: the syntax-tree class and the property or operator that marks the construct; since: the first PowerShell version that parses it; handling: analysed (its parts are walked like any other) or opaque (refused); desktop: what Windows PowerShell 5.1 makes of the example (parse-error, or opaque for a tree the analysis refuses); example: a command the differential suite parses with both engines",
+  "aws_cmdlets: AWS Tools for PowerShell cmdlets, each with the service operation its reference page names (docs.aws.amazon.com/powershell/latest/reference/items/<cmdlet>.html, read 2026-12-02) and read_only true only for an operation that changes nothing (Describe, List, Get, Validate, Estimate, Simulate, Head, Decode; credential minting excluded). A cmdlet not listed is unknown and is never assumed safe",
+  "aws_cmdlets parameters: for every read-only cmdlet and Copy-S3Object, the cmdlet's own parameters from the Parameters section of its reference page (docs.aws.amazon.com/powershell/v5/reference/items/<cmdlet>.html, read 2026-12-08): aliases, the position the page gives (1 is the first positional argument; a position several parameters share belongs to different parameter sets, as Read-S3Object's Key and KeyPrefix at 2 and File and Folder at 3) and switch for a SwitchParameter, which takes no value. A parameter not listed is unknown and opaque. local_write_parameters and download_parameters name parameters of that table. aws_common_parameters: the Common Credential and Region Parameters every cmdlet takes that the gate admits (-Region). aws_refused_parameters: the ones it refuses before approval and asks for after it, with their aliases from the same section: a profile (-ProfileName, -ProfileLocation) may name a credential_process the SDK runs as a program (docs.aws.amazon.com/sdkref/latest/guide/feature-process-credentials.html: 'The credential_process setting runs an external program on your system'), and the others choose credentials, the endpoint or the client configuration (-ClientConfig, listed on each cmdlet's page)",
+  "functions: the functions of the engine's default session on Windows (InitialSessionState.BuiltInFunctions in the same source file: cd.., cd\\, cd~ and the drive functions A: to Z:, which change the location; mkdir, help, oss, Pause, prompt, Clear-Host and TabExpansion2, which run script code; more, a function of Windows PowerShell 5.1), which PowerShell finds before a cmdlet or a program of the same name, so they are refused as opaque; and the aliases of the modules that ship with PowerShell 7 and load on first use (fhx, gcb, scb, gin, gtz, stz in the Microsoft.PowerShell.Utility and Microsoft.PowerShell.Management manifests), listed with the built-in aliases"
+ ],
+ "aliases": {
+  "%": "ForEach-Object",
+  "?": "Where-Object",
+  "ac": "Add-Content",
+  "cat": "Get-Content",
+  "cd": "Set-Location",
+  "chdir": "Set-Location",
+  "clc": "Clear-Content",
+  "clear": "Clear-Host",
+  "clhy": "Clear-History",
+  "cli": "Clear-Item",
+  "clp": "Clear-ItemProperty",
+  "cls": "Clear-Host",
+  "clv": "Clear-Variable",
+  "cnsn": "Connect-PSSession",
+  "compare": "Compare-Object",
+  "copy": "Copy-Item",
+  "cp": "Copy-Item",
+  "cpi": "Copy-Item",
+  "cpp": "Copy-ItemProperty",
+  "cvpa": "Convert-Path",
+  "dbp": "Disable-PSBreakpoint",
+  "del": "Remove-Item",
+  "diff": "Compare-Object",
+  "dir": "Get-ChildItem",
+  "dnsn": "Disconnect-PSSession",
+  "ebp": "Enable-PSBreakpoint",
+  "echo": "Write-Output",
+  "epal": "Export-Alias",
+  "epcsv": "Export-Csv",
+  "erase": "Remove-Item",
+  "etsn": "Enter-PSSession",
+  "exsn": "Exit-PSSession",
+  "fc": "Format-Custom",
+  "fhx": "Format-Hex",
+  "fl": "Format-List",
+  "foreach": "ForEach-Object",
+  "ft": "Format-Table",
+  "fw": "Format-Wide",
+  "gal": "Get-Alias",
+  "gbp": "Get-PSBreakpoint",
+  "gc": "Get-Content",
+  "gcb": "Get-Clipboard",
+  "gci": "Get-ChildItem",
+  "gcm": "Get-Command",
+  "gcs": "Get-PSCallStack",
+  "gdr": "Get-PSDrive",
+  "gerr": "Get-Error",
+  "ghy": "Get-History",
+  "gi": "Get-Item",
+  "gin": "Get-ComputerInfo",
+  "gjb": "Get-Job",
+  "gl": "Get-Location",
+  "gm": "Get-Member",
+  "gmo": "Get-Module",
+  "gp": "Get-ItemProperty",
+  "gps": "Get-Process",
+  "gpv": "Get-ItemPropertyValue",
+  "group": "Group-Object",
+  "gsn": "Get-PSSession",
+  "gsv": "Get-Service",
+  "gtz": "Get-TimeZone",
+  "gu": "Get-Unique",
+  "gv": "Get-Variable",
+  "h": "Get-History",
+  "history": "Get-History",
+  "icm": "Invoke-Command",
+  "iex": "Invoke-Expression",
+  "ihy": "Invoke-History",
+  "ii": "Invoke-Item",
+  "ipal": "Import-Alias",
+  "ipcsv": "Import-Csv",
+  "ipmo": "Import-Module",
+  "irm": "Invoke-RestMethod",
+  "iwr": "Invoke-WebRequest",
+  "kill": "Stop-Process",
+  "ls": "Get-ChildItem",
+  "man": "help",
+  "md": "mkdir",
+  "measure": "Measure-Object",
+  "mi": "Move-Item",
+  "mount": "New-PSDrive",
+  "move": "Move-Item",
+  "mp": "Move-ItemProperty",
+  "mv": "Move-Item",
+  "nal": "New-Alias",
+  "ndr": "New-PSDrive",
+  "ni": "New-Item",
+  "nmo": "New-Module",
+  "nsn": "New-PSSession",
+  "nv": "New-Variable",
+  "ogv": "Out-GridView",
+  "oh": "Out-Host",
+  "popd": "Pop-Location",
+  "ps": "Get-Process",
+  "pushd": "Push-Location",
+  "pwd": "Get-Location",
+  "r": "Invoke-History",
+  "rbp": "Remove-PSBreakpoint",
+  "rcjb": "Receive-Job",
+  "rcsn": "Receive-PSSession",
+  "rd": "Remove-Item",
+  "rdr": "Remove-PSDrive",
+  "ren": "Rename-Item",
+  "ri": "Remove-Item",
+  "rjb": "Remove-Job",
+  "rm": "Remove-Item",
+  "rmdir": "Remove-Item",
+  "rmo": "Remove-Module",
+  "rni": "Rename-Item",
+  "rnp": "Rename-ItemProperty",
+  "rp": "Remove-ItemProperty",
+  "rsn": "Remove-PSSession",
+  "rv": "Remove-Variable",
+  "rvpa": "Resolve-Path",
+  "sajb": "Start-Job",
+  "sal": "Set-Alias",
+  "saps": "Start-Process",
+  "sasv": "Start-Service",
+  "sbp": "Set-PSBreakpoint",
+  "scb": "Set-Clipboard",
+  "select": "Select-Object",
+  "set": "Set-Variable",
+  "shcm": "Show-Command",
+  "si": "Set-Item",
+  "sl": "Set-Location",
+  "sleep": "Start-Sleep",
+  "sls": "Select-String",
+  "sort": "Sort-Object",
+  "sp": "Set-ItemProperty",
+  "spjb": "Stop-Job",
+  "spps": "Stop-Process",
+  "spsv": "Stop-Service",
+  "start": "Start-Process",
+  "stz": "Set-TimeZone",
+  "sv": "Set-Variable",
+  "tee": "Tee-Object",
+  "type": "Get-Content",
+  "where": "Where-Object",
+  "wjb": "Wait-Job",
+  "write": "Write-Output"
+ },
+ "edition_dependent": [
+  "asnp",
+  "cfs",
+  "curl",
+  "epsn",
+  "gsnp",
+  "gwmi",
+  "ipsn",
+  "ise",
+  "iwmi",
+  "lp",
+  "npssc",
+  "rsnp",
+  "rujb",
+  "rwmi",
+  "sc",
+  "sujb",
+  "swmi",
+  "trcm",
+  "wget"
+ ],
+ "functions": [
+  "cd..",
+  "cd\\",
+  "cd~",
+  "Clear-Host",
+  "help",
+  "mkdir",
+  "more",
+  "oss",
+  "Pause",
+  "prompt",
+  "TabExpansion2",
+  "A:",
+  "B:",
+  "C:",
+  "D:",
+  "E:",
+  "F:",
+  "G:",
+  "H:",
+  "I:",
+  "J:",
+  "K:",
+  "L:",
+  "M:",
+  "N:",
+  "O:",
+  "P:",
+  "Q:",
+  "R:",
+  "S:",
+  "T:",
+  "U:",
+  "V:",
+  "W:",
+  "X:",
+  "Y:",
+  "Z:"
+ ],
+ "common_parameters": {
+  "Verbose": [
+   "vb"
+  ],
+  "Debug": [
+   "db"
+  ],
+  "ErrorAction": [
+   "ea"
+  ],
+  "WarningAction": [
+   "wa"
+  ],
+  "InformationAction": [
+   "infa"
+  ],
+  "ProgressAction": [
+   "proga"
+  ],
+  "ErrorVariable": [
+   "ev"
+  ],
+  "WarningVariable": [
+   "wv"
+  ],
+  "InformationVariable": [
+   "iv"
+  ],
+  "OutVariable": [
+   "ov"
+  ],
+  "OutBuffer": [
+   "ob"
+  ],
+  "PipelineVariable": [
+   "pv"
+  ]
+ },
+ "cmdlets": {
+  "Get-ChildItem": {
+   "module": "Microsoft.PowerShell.Management",
+   "effect": "read",
+   "positional": [
+    "Path",
+    "Filter"
+   ],
+   "parameters": {
+    "Credential": {
+     "kind": "value"
+    },
+    "Exclude": {
+     "kind": "value"
+    },
+    "Filter": {
+     "kind": "value"
+    },
+    "Include": {
+     "kind": "value"
+    },
+    "Force": {
+     "kind": "switch"
+    },
+    "UseTransaction": {
+     "kind": "switch",
+     "aliases": [
+      "usetx"
+     ]
+    },
+    "Path": {
+     "kind": "read-path",
+     "wildcards": true
+    },
+    "LiteralPath": {
+     "kind": "read-path",
+     "aliases": [
+      "PSPath",
+      "LP"
+     ]
+    },
+    "Recurse": {
+     "kind": "switch",
+     "aliases": [
+      "r",
+      "s"
+     ]
+    },
+    "Depth": {
+     "kind": "value"
+    },
+    "Name": {
+     "kind": "switch"
+    },
+    "Attributes": {
+     "kind": "value"
+    },
+    "Directory": {
+     "kind": "switch",
+     "aliases": [
+      "ad",
+      "d"
+     ]
+    },
+    "File": {
+     "kind": "switch",
+     "aliases": [
+      "af"
+     ]
+    },
+    "Hidden": {
+     "kind": "switch",
+     "aliases": [
+      "ah",
+      "h"
+     ]
+    },
+    "ReadOnly": {
+     "kind": "switch",
+     "aliases": [
+      "ar"
+     ]
+    },
+    "System": {
+     "kind": "switch",
+     "aliases": [
+      "as"
+     ]
+    },
+    "FollowSymlink": {
+     "kind": "switch"
+    },
+    "CodeSigningCert": {
+     "kind": "switch"
+    },
+    "DocumentEncryptionCert": {
+     "kind": "switch"
+    },
+    "SSLServerAuthentication": {
+     "kind": "switch"
+    },
+    "DnsName": {
+     "kind": "value"
+    },
+    "Eku": {
+     "kind": "value"
+    },
+    "ExpiringInDays": {
+     "kind": "value"
+    }
+   },
+   "pre_approval": true
+  },
+  "Get-Content": {
+   "module": "Microsoft.PowerShell.Management",
+   "effect": "read",
+   "positional": [
+    "Path"
+   ],
+   "parameters": {
+    "Credential": {
+     "kind": "value"
+    },
+    "Exclude": {
+     "kind": "value"
+    },
+    "Filter": {
+     "kind": "value"
+    },
+    "Include": {
+     "kind": "value"
+    },
+    "Force": {
+     "kind": "switch"
+    },
+    "UseTransaction": {
+     "kind": "switch",
+     "aliases": [
+      "usetx"
+     ]
+    },
+    "Path": {
+     "kind": "read-path",
+     "wildcards": true
+    },
+    "LiteralPath": {
+     "kind": "read-path",
+     "aliases": [
+      "PSPath",
+      "LP"
+     ]
+    },
+    "ReadCount": {
+     "kind": "value"
+    },
+    "TotalCount": {
+     "kind": "value",
+     "aliases": [
+      "First",
+      "Head"
+     ]
+    },
+    "Tail": {
+     "kind": "value",
+     "aliases": [
+      "Last"
+     ]
+    },
+    "Delimiter": {
+     "kind": "value"
+    },
+    "Wait": {
+     "kind": "switch"
+    },
+    "Raw": {
+     "kind": "switch"
+    },
+    "Encoding": {
+     "kind": "value"
+    },
+    "Stream": {
+     "kind": "value"
+    },
+    "AsByteStream": {
+     "kind": "switch"
+    }
+   },
+   "pre_approval": true
+  },
+  "Get-Item": {
+   "module": "Microsoft.PowerShell.Management",
+   "effect": "read",
+   "positional": [
+    "Path"
+   ],
+   "parameters": {
+    "Credential": {
+     "kind": "value"
+    },
+    "Exclude": {
+     "kind": "value"
+    },
+    "Filter": {
+     "kind": "value"
+    },
+    "Include": {
+     "kind": "value"
+    },
+    "Force": {
+     "kind": "switch"
+    },
+    "UseTransaction": {
+     "kind": "switch",
+     "aliases": [
+      "usetx"
+     ]
+    },
+    "Path": {
+     "kind": "read-path",
+     "wildcards": true
+    },
+    "LiteralPath": {
+     "kind": "read-path",
+     "aliases": [
+      "PSPath",
+      "LP"
+     ]
+    },
+    "Stream": {
+     "kind": "value"
+    },
+    "CodeSigningCert": {
+     "kind": "switch"
+    },
+    "DocumentEncryptionCert": {
+     "kind": "switch"
+    },
+    "SSLServerAuthentication": {
+     "kind": "switch"
+    },
+    "DnsName": {
+     "kind": "value"
+    },
+    "Eku": {
+     "kind": "value"
+    },
+    "ExpiringInDays": {
+     "kind": "value"
+    }
+   },
+   "pre_approval": true
+  },
+  "Test-Path": {
+   "module": "Microsoft.PowerShell.Management",
+   "effect": "read",
+   "positional": [
+    "Path"
+   ],
+   "parameters": {
+    "Credential": {
+     "kind": "value"
+    },
+    "Exclude": {
+     "kind": "value"
+    },
+    "Filter": {
+     "kind": "value"
+    },
+    "Include": {
+     "kind": "value"
+    },
+    "Force": {
+     "kind": "switch"
+    },
+    "UseTransaction": {
+     "kind": "switch",
+     "aliases": [
+      "usetx"
+     ]
+    },
+    "Path": {
+     "kind": "read-path",
+     "wildcards": true
+    },
+    "LiteralPath": {
+     "kind": "read-path",
+     "aliases": [
+      "PSPath",
+      "LP"
+     ]
+    },
+    "PathType": {
+     "kind": "value",
+     "aliases": [
+      "Type"
+     ]
+    },
+    "IsValid": {
+     "kind": "switch"
+    },
+    "OlderThan": {
+     "kind": "value"
+    },
+    "NewerThan": {
+     "kind": "value"
+    }
+   },
+   "pre_approval": true
+  },
+  "Select-String": {
+   "module": "Microsoft.PowerShell.Utility",
+   "effect": "read",
+   "positional": [
+    "Pattern",
+    "Path"
+   ],
+   "parameters": {
+    "Pattern": {
+     "kind": "value"
+    },
+    "Path": {
+     "kind": "read-path",
+     "wildcards": true
+    },
+    "LiteralPath": {
+     "kind": "read-path",
+     "aliases": [
+      "PSPath",
+      "LP"
+     ]
+    },
+    "InputObject": {
+     "kind": "value"
+    },
+    "Raw": {
+     "kind": "switch"
+    },
+    "SimpleMatch": {
+     "kind": "switch"
+    },
+    "CaseSensitive": {
+     "kind": "switch"
+    },
+    "Quiet": {
+     "kind": "switch"
+    },
+    "List": {
+     "kind": "switch"
+    },
+    "NoEmphasis": {
+     "kind": "switch"
+    },
+    "Include": {
+     "kind": "value"
+    },
+    "Exclude": {
+     "kind": "value"
+    },
+    "NotMatch": {
+     "kind": "switch"
+    },
+    "AllMatches": {
+     "kind": "switch"
+    },
+    "Encoding": {
+     "kind": "value"
+    },
+    "Context": {
+     "kind": "value"
+    },
+    "Culture": {
+     "kind": "value"
+    }
+   },
+   "pre_approval": true
+  },
+  "Resolve-Path": {
+   "module": "Microsoft.PowerShell.Management",
+   "effect": "read",
+   "positional": [
+    "Path"
+   ],
+   "parameters": {
+    "Path": {
+     "kind": "read-path",
+     "wildcards": true
+    },
+    "LiteralPath": {
+     "kind": "read-path",
+     "aliases": [
+      "PSPath",
+      "LP"
+     ]
+    },
+    "Relative": {
+     "kind": "switch"
+    },
+    "RelativeBasePath": {
+     "kind": "read-path"
+    },
+    "Credential": {
+     "kind": "value"
+    },
+    "Force": {
+     "kind": "switch"
+    },
+    "UseTransaction": {
+     "kind": "switch",
+     "aliases": [
+      "usetx"
+     ]
+    }
+   },
+   "pre_approval": true
+  },
+  "Set-Content": {
+   "module": "Microsoft.PowerShell.Management",
+   "effect": "write",
+   "positional": [
+    "Path",
+    "Value"
+   ],
+   "parameters": {
+    "Credential": {
+     "kind": "value"
+    },
+    "Exclude": {
+     "kind": "value"
+    },
+    "Filter": {
+     "kind": "value"
+    },
+    "Include": {
+     "kind": "value"
+    },
+    "Force": {
+     "kind": "switch"
+    },
+    "UseTransaction": {
+     "kind": "switch",
+     "aliases": [
+      "usetx"
+     ]
+    },
+    "Path": {
+     "kind": "write-path",
+     "wildcards": true
+    },
+    "LiteralPath": {
+     "kind": "write-path",
+     "aliases": [
+      "PSPath",
+      "LP"
+     ],
+     "literal": true
+    },
+    "Value": {
+     "kind": "value"
+    },
+    "PassThru": {
+     "kind": "switch"
+    },
+    "NoNewline": {
+     "kind": "switch"
+    },
+    "Encoding": {
+     "kind": "value"
+    },
+    "AsByteStream": {
+     "kind": "switch"
+    },
+    "Stream": {
+     "kind": "refused"
+    },
+    "WhatIf": {
+     "kind": "switch",
+     "aliases": [
+      "wi"
+     ]
+    },
+    "Confirm": {
+     "kind": "switch",
+     "aliases": [
+      "cf"
+     ]
+    }
+   },
+   "pre_approval": true
+  },
+  "Add-Content": {
+   "module": "Microsoft.PowerShell.Management",
+   "effect": "write",
+   "positional": [
+    "Path",
+    "Value"
+   ],
+   "parameters": {
+    "Credential": {
+     "kind": "value"
+    },
+    "Exclude": {
+     "kind": "value"
+    },
+    "Filter": {
+     "kind": "value"
+    },
+    "Include": {
+     "kind": "value"
+    },
+    "Force": {
+     "kind": "switch"
+    },
+    "UseTransaction": {
+     "kind": "switch",
+     "aliases": [
+      "usetx"
+     ]
+    },
+    "Path": {
+     "kind": "write-path",
+     "wildcards": true
+    },
+    "LiteralPath": {
+     "kind": "write-path",
+     "aliases": [
+      "PSPath",
+      "LP"
+     ],
+     "literal": true
+    },
+    "Value": {
+     "kind": "value"
+    },
+    "PassThru": {
+     "kind": "switch"
+    },
+    "NoNewline": {
+     "kind": "switch"
+    },
+    "Encoding": {
+     "kind": "value"
+    },
+    "AsByteStream": {
+     "kind": "switch"
+    },
+    "Stream": {
+     "kind": "refused"
+    },
+    "WhatIf": {
+     "kind": "switch",
+     "aliases": [
+      "wi"
+     ]
+    },
+    "Confirm": {
+     "kind": "switch",
+     "aliases": [
+      "cf"
+     ]
+    }
+   },
+   "pre_approval": true
+  },
+  "Out-File": {
+   "module": "Microsoft.PowerShell.Utility",
+   "effect": "write",
+   "positional": [
+    "FilePath",
+    "Encoding"
+   ],
+   "parameters": {
+    "FilePath": {
+     "kind": "write-path",
+     "aliases": [
+      "Path"
+     ]
+    },
+    "LiteralPath": {
+     "kind": "write-path",
+     "aliases": [
+      "PSPath",
+      "LP"
+     ],
+     "literal": true
+    },
+    "Encoding": {
+     "kind": "value"
+    },
+    "Append": {
+     "kind": "switch"
+    },
+    "Force": {
+     "kind": "switch"
+    },
+    "NoClobber": {
+     "kind": "switch",
+     "aliases": [
+      "NoOverwrite"
+     ]
+    },
+    "Width": {
+     "kind": "value"
+    },
+    "NoNewline": {
+     "kind": "switch"
+    },
+    "InputObject": {
+     "kind": "value"
+    },
+    "WhatIf": {
+     "kind": "switch",
+     "aliases": [
+      "wi"
+     ]
+    },
+    "Confirm": {
+     "kind": "switch",
+     "aliases": [
+      "cf"
+     ]
+    }
+   },
+   "pre_approval": true
+  },
+  "New-Item": {
+   "module": "Microsoft.PowerShell.Management",
+   "effect": "write",
+   "positional": [
+    "Path"
+   ],
+   "parameters": {
+    "Path": {
+     "kind": "write-path"
+    },
+    "Name": {
+     "kind": "write-name"
+    },
+    "ItemType": {
+     "kind": "restricted",
+     "aliases": [
+      "Type"
+     ],
+     "values": [
+      "File",
+      "Directory"
+     ]
+    },
+    "Value": {
+     "kind": "value",
+     "aliases": [
+      "Target"
+     ]
+    },
+    "Force": {
+     "kind": "switch"
+    },
+    "Credential": {
+     "kind": "value"
+    },
+    "UseTransaction": {
+     "kind": "switch",
+     "aliases": [
+      "usetx"
+     ]
+    },
+    "Options": {
+     "kind": "refused"
+    },
+    "ApplicationName": {
+     "kind": "refused"
+    },
+    "Authentication": {
+     "kind": "refused"
+    },
+    "CertificateThumbprint": {
+     "kind": "refused"
+    },
+    "ConnectionURI": {
+     "kind": "refused"
+    },
+    "OptionSet": {
+     "kind": "refused",
+     "aliases": [
+      "OS"
+     ]
+    },
+    "Port": {
+     "kind": "refused"
+    },
+    "SessionOption": {
+     "kind": "refused",
+     "aliases": [
+      "SO"
+     ]
+    },
+    "UseSSL": {
+     "kind": "refused"
+    },
+    "WhatIf": {
+     "kind": "switch",
+     "aliases": [
+      "wi"
+     ]
+    },
+    "Confirm": {
+     "kind": "switch",
+     "aliases": [
+      "cf"
+     ]
+    }
+   },
+   "pre_approval": true
+  }
+ },
+ "aws_modules": [
+  "AWS.Tools.",
+  "AWSPowerShell",
+  "AWSPowerShell.NetCore"
+ ],
+ "aws_noun_prefixes": [
+  "AAB",
+  "BAR",
+  "BDR",
+  "BDRR",
+  "CFN",
+  "EC2",
+  "ECR",
+  "ECS",
+  "IAM",
+  "KMS",
+  "LM",
+  "S3",
+  "SEC",
+  "SM",
+  "SNS",
+  "SQS",
+  "SSM",
+  "STS",
+  "CW",
+  "CWL",
+  "DDB",
+  "EB",
+  "R53",
+  "CGIP",
+  "APIG",
+  "SFN"
+ ],
+ "aws_common_parameters": {
+  "Region": [
+   "RegionToCall"
+  ]
+ },
+ "aws_refused_parameters": {
+  "AccessKey": [
+   "AK"
+  ],
+  "SecretKey": [
+   "SK",
+   "SecretAccessKey"
+  ],
+  "SessionToken": [
+   "ST"
+  ],
+  "ProfileName": [
+   "StoredCredentials",
+   "AWSProfileName"
+  ],
+  "ProfileLocation": [
+   "AWSProfilesLocation",
+   "ProfilesLocation"
+  ],
+  "Credential": [],
+  "NetworkCredential": [],
+  "EndpointUrl": [],
+  "ClientConfig": []
+ },
+ "aws_cmdlets": {
+  "Add-LMPermission": {
+   "module": "AWS.Tools.Lambda",
+   "service": "lambda",
+   "operation": "AddPermission",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "Convert-STSAuthorizationMessage": {
+   "module": "AWS.Tools.SecurityToken",
+   "service": "sts",
+   "operation": "DecodeAuthorizationMessage",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "EncodedMessage": {
+     "position": 1
+    },
+    "Force": {
+     "switch": true
+    },
+    "Select": {}
+   }
+  },
+  "Copy-S3Object": {
+   "module": "AWS.Tools.S3",
+   "service": "s3",
+   "operation": "CopyObject",
+   "read_only": false,
+   "pre_approval": false,
+   "local_write_parameters": [
+    "LocalFile",
+    "LocalFolder"
+   ],
+   "download_parameters": [
+    "LocalFile",
+    "LocalFolder"
+   ],
+   "download_operation": "GetObject",
+   "parameters": {
+    "BucketName": {
+     "aliases": [
+      "SourceBucket"
+     ],
+     "position": 1
+    },
+    "CannedACLName": {},
+    "ChecksumAlgorithm": {},
+    "ChecksumMode": {},
+    "ConcurrentServiceRequest": {
+     "aliases": [
+      "ConcurrentServiceRequests"
+     ]
+    },
+    "ContentType": {},
+    "CopySourceServerSideEncryptionCustomerMethod": {},
+    "CopySourceServerSideEncryptionCustomerProvidedKey": {},
+    "CopySourceServerSideEncryptionCustomerProvidedKeyMD5": {},
+    "DestinationBucket": {
+     "position": 4
+    },
+    "DestinationKey": {
+     "position": 3
+    },
+    "DownloadFilesConcurrently": {
+     "switch": true
+    },
+    "ETagToMatch": {},
+    "ETagToNotMatch": {},
+    "EnableLegacyKeyCleaning": {
+     "switch": true
+    },
+    "ExpectedBucketOwner": {},
+    "FailurePolicy": {},
+    "Force": {
+     "switch": true
+    },
+    "ForcePathStyleAddressing": {},
+    "HeaderCollection": {
+     "aliases": [
+      "Headers"
+     ]
+    },
+    "IfMatch": {},
+    "IfNoneMatch": {},
+    "Key": {
+     "aliases": [
+      "SourceKey"
+     ],
+     "position": 2
+    },
+    "KeyPrefix": {
+     "aliases": [
+      "SourcePrefix"
+     ]
+    },
+    "LocalFile": {
+     "aliases": [
+      "File"
+     ],
+     "position": 3
+    },
+    "LocalFolder": {
+     "aliases": [
+      "Folder"
+     ]
+    },
+    "Metadata": {},
+    "MetadataDirective": {},
+    "ModifiedSinceDate": {},
+    "MultipartDownloadType": {},
+    "PartSize": {},
+    "PublicReadOnly": {
+     "switch": true
+    },
+    "PublicReadWrite": {
+     "switch": true
+    },
+    "ReducedRedundancyStorage": {
+     "switch": true
+    },
+    "RequestPayer": {},
+    "ServerSideEncryption": {},
+    "ServerSideEncryptionCustomerMethod": {},
+    "ServerSideEncryptionCustomerProvidedKey": {},
+    "ServerSideEncryptionCustomerProvidedKeyMD5": {},
+    "ServerSideEncryptionKeyManagementServiceKeyId": {},
+    "SourceRegion": {},
+    "StandardStorage": {
+     "switch": true
+    },
+    "StorageClass": {},
+    "TagSet": {},
+    "UnmodifiedSinceDate": {},
+    "UseAccelerateEndpoint": {
+     "switch": true
+    },
+    "UseDualstackEndpoint": {
+     "switch": true
+    },
+    "UseMultipartDownload": {
+     "switch": true
+    },
+    "VersionId": {
+     "aliases": [
+      "SourceVersionId"
+     ]
+    },
+    "WebsiteRedirectLocation": {}
+   }
+  },
+  "Get-AABAgent": {
+   "module": "AWS.Tools.BedrockAgent",
+   "service": "bedrock-agent",
+   "operation": "GetAgent",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "AgentId": {
+     "position": 1
+    },
+    "Select": {}
+   }
+  },
+  "Get-AABAgentList": {
+   "module": "AWS.Tools.BedrockAgent",
+   "service": "bedrock-agent",
+   "operation": "ListAgents",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "MaxResult": {
+     "aliases": [
+      "MaxItems",
+      "MaxResults"
+     ]
+    },
+    "NextToken": {},
+    "NoAutoIteration": {
+     "switch": true
+    },
+    "Select": {}
+   }
+  },
+  "Get-AABKnowledgeBase": {
+   "module": "AWS.Tools.BedrockAgent",
+   "service": "bedrock-agent",
+   "operation": "GetKnowledgeBase",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "KnowledgeBaseId": {
+     "position": 1
+    },
+    "Select": {}
+   }
+  },
+  "Get-BDRFoundationModel": {
+   "module": "AWS.Tools.Bedrock",
+   "service": "bedrock",
+   "operation": "GetFoundationModel",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "ModelIdentifier": {
+     "position": 1
+    },
+    "ProjectIdentifier": {},
+    "Select": {}
+   }
+  },
+  "Get-BDRFoundationModelList": {
+   "module": "AWS.Tools.Bedrock",
+   "service": "bedrock",
+   "operation": "ListFoundationModels",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "ByCustomizationType": {},
+    "ByInferenceType": {},
+    "ByOutputModality": {},
+    "ByProvider": {},
+    "ProjectIdentifier": {},
+    "Select": {}
+   }
+  },
+  "Get-BDRGuardrail": {
+   "module": "AWS.Tools.Bedrock",
+   "service": "bedrock",
+   "operation": "GetGuardrail",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "GuardrailIdentifier": {
+     "position": 1
+    },
+    "GuardrailVersion": {},
+    "Select": {}
+   }
+  },
+  "Get-BDRGuardrailList": {
+   "module": "AWS.Tools.Bedrock",
+   "service": "bedrock",
+   "operation": "ListGuardrails",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "GuardrailIdentifier": {
+     "position": 1
+    },
+    "MaxResult": {
+     "aliases": [
+      "MaxResults"
+     ]
+    },
+    "NextToken": {},
+    "NoAutoIteration": {
+     "switch": true
+    },
+    "Select": {}
+   }
+  },
+  "Get-BDRInferenceProfileList": {
+   "module": "AWS.Tools.Bedrock",
+   "service": "bedrock",
+   "operation": "ListInferenceProfiles",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "MaxResult": {
+     "aliases": [
+      "MaxResults"
+     ]
+    },
+    "NextToken": {},
+    "NoAutoIteration": {
+     "switch": true
+    },
+    "ProjectIdentifier": {},
+    "Select": {},
+    "TypeEqual": {
+     "aliases": [
+      "TypeEquals"
+     ],
+     "position": 1
+    }
+   }
+  },
+  "Get-BDRModelInvocationLoggingConfiguration": {
+   "module": "AWS.Tools.Bedrock",
+   "service": "bedrock",
+   "operation": "GetModelInvocationLoggingConfiguration",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "Select": {}
+   }
+  },
+  "Get-CFNAccountLimit": {
+   "module": "AWS.Tools.CloudFormation",
+   "service": "cloudformation",
+   "operation": "DescribeAccountLimits",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "NextToken": {},
+    "NoAutoIteration": {
+     "switch": true
+    },
+    "Select": {}
+   }
+  },
+  "Get-CFNChangeSet": {
+   "module": "AWS.Tools.CloudFormation",
+   "service": "cloudformation",
+   "operation": "DescribeChangeSet",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "ChangeSetName": {
+     "position": 1
+    },
+    "IncludePropertyValue": {
+     "aliases": [
+      "IncludePropertyValues"
+     ]
+    },
+    "NextToken": {},
+    "Select": {},
+    "StackName": {
+     "position": 2
+    }
+   }
+  },
+  "Get-CFNChangeSetList": {
+   "module": "AWS.Tools.CloudFormation",
+   "service": "cloudformation",
+   "operation": "ListChangeSets",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "NextToken": {},
+    "NoAutoIteration": {
+     "switch": true
+    },
+    "Select": {},
+    "StackName": {
+     "position": 1
+    }
+   }
+  },
+  "Get-CFNExport": {
+   "module": "AWS.Tools.CloudFormation",
+   "service": "cloudformation",
+   "operation": "ListExports",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "NextToken": {},
+    "NoAutoIteration": {
+     "switch": true
+    },
+    "Select": {}
+   }
+  },
+  "Get-CFNImportList": {
+   "module": "AWS.Tools.CloudFormation",
+   "service": "cloudformation",
+   "operation": "ListImports",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "ExportName": {
+     "position": 1
+    },
+    "NextToken": {},
+    "NoAutoIteration": {
+     "switch": true
+    },
+    "Select": {}
+   }
+  },
+  "Get-CFNStack": {
+   "module": "AWS.Tools.CloudFormation",
+   "service": "cloudformation",
+   "operation": "DescribeStacks",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "NextToken": {},
+    "NoAutoIteration": {
+     "switch": true
+    },
+    "Select": {},
+    "StackName": {
+     "position": 1
+    }
+   }
+  },
+  "Get-CFNStackDriftDetectionStatus": {
+   "module": "AWS.Tools.CloudFormation",
+   "service": "cloudformation",
+   "operation": "DescribeStackDriftDetectionStatus",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "Select": {},
+    "StackDriftDetectionId": {
+     "position": 1
+    }
+   }
+  },
+  "Get-CFNStackEvent": {
+   "module": "AWS.Tools.CloudFormation",
+   "service": "cloudformation",
+   "operation": "DescribeStackEvents",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "NextToken": {},
+    "NoAutoIteration": {
+     "switch": true
+    },
+    "Select": {},
+    "StackName": {
+     "position": 1
+    }
+   }
+  },
+  "Get-CFNStackPolicy": {
+   "module": "AWS.Tools.CloudFormation",
+   "service": "cloudformation",
+   "operation": "GetStackPolicy",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "Select": {},
+    "StackName": {
+     "position": 1
+    }
+   }
+  },
+  "Get-CFNStackResource": {
+   "module": "AWS.Tools.CloudFormation",
+   "service": "cloudformation",
+   "operation": "DescribeStackResource",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "LogicalResourceId": {
+     "position": 2
+    },
+    "Select": {},
+    "StackName": {
+     "position": 1
+    }
+   }
+  },
+  "Get-CFNStackResourceList": {
+   "module": "AWS.Tools.CloudFormation",
+   "service": "cloudformation",
+   "operation": "DescribeStackResources",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "LogicalResourceId": {},
+    "PhysicalResourceId": {},
+    "Select": {},
+    "StackName": {
+     "position": 1
+    }
+   }
+  },
+  "Get-CFNStackResourceSummary": {
+   "module": "AWS.Tools.CloudFormation",
+   "service": "cloudformation",
+   "operation": "ListStackResources",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "NextToken": {},
+    "NoAutoIteration": {
+     "switch": true
+    },
+    "Select": {},
+    "StackName": {
+     "position": 1
+    }
+   }
+  },
+  "Get-CFNStackSet": {
+   "module": "AWS.Tools.CloudFormation",
+   "service": "cloudformation",
+   "operation": "DescribeStackSet",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "CallAs": {},
+    "Select": {},
+    "StackSetName": {
+     "position": 1
+    }
+   }
+  },
+  "Get-CFNStackSummary": {
+   "module": "AWS.Tools.CloudFormation",
+   "service": "cloudformation",
+   "operation": "ListStacks",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "NextToken": {},
+    "NoAutoIteration": {
+     "switch": true
+    },
+    "Select": {},
+    "StackStatusFilter": {
+     "position": 1
+    }
+   }
+  },
+  "Get-CFNTemplate": {
+   "module": "AWS.Tools.CloudFormation",
+   "service": "cloudformation",
+   "operation": "GetTemplate",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "ChangeSetName": {},
+    "Select": {},
+    "StackName": {
+     "position": 1
+    },
+    "TemplateStage": {}
+   }
+  },
+  "Get-CFNTemplateSummary": {
+   "module": "AWS.Tools.CloudFormation",
+   "service": "cloudformation",
+   "operation": "GetTemplateSummary",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "CallAs": {},
+    "Select": {},
+    "StackName": {
+     "position": 1
+    },
+    "StackSetName": {},
+    "TemplateBody": {},
+    "TemplateSummaryConfig_TreatUnrecognizedResourceTypesAsWarning": {
+     "aliases": [
+      "TemplateSummaryConfig_TreatUnrecognizedResourceTypesAsWarnings"
+     ]
+    },
+    "TemplateURL": {}
+   }
+  },
+  "Get-CFNType": {
+   "module": "AWS.Tools.CloudFormation",
+   "service": "cloudformation",
+   "operation": "DescribeType",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "Arn": {},
+    "PublicVersionNumber": {},
+    "PublisherId": {},
+    "Select": {},
+    "Type": {},
+    "TypeName": {
+     "position": 1
+    },
+    "VersionId": {}
+   }
+  },
+  "Get-CFNTypeList": {
+   "module": "AWS.Tools.CloudFormation",
+   "service": "cloudformation",
+   "operation": "ListTypes",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "DeprecatedStatus": {},
+    "Filters_Category": {},
+    "Filters_PublisherId": {},
+    "Filters_TypeNamePrefix": {},
+    "MaxResult": {
+     "aliases": [
+      "MaxResults"
+     ]
+    },
+    "NextToken": {},
+    "NoAutoIteration": {
+     "switch": true
+    },
+    "ProvisioningType": {},
+    "Select": {},
+    "Type": {},
+    "Visibility": {}
+   }
+  },
+  "Get-IAMAccountAuthorizationDetail": {
+   "module": "AWS.Tools.IdentityManagement",
+   "service": "iam",
+   "operation": "GetAccountAuthorizationDetails",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "Filter": {
+     "position": 1
+    },
+    "Marker": {
+     "aliases": [
+      "NextToken"
+     ]
+    },
+    "MaxItem": {
+     "aliases": [
+      "MaxItems"
+     ]
+    },
+    "Select": {}
+   }
+  },
+  "Get-IAMAttachedRolePolicyList": {
+   "module": "AWS.Tools.IdentityManagement",
+   "service": "iam",
+   "operation": "ListAttachedRolePolicies",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "Marker": {
+     "aliases": [
+      "NextToken"
+     ]
+    },
+    "MaxItem": {
+     "aliases": [
+      "MaxItems"
+     ]
+    },
+    "NoAutoIteration": {
+     "switch": true
+    },
+    "PathPrefix": {},
+    "RoleName": {
+     "position": 2
+    },
+    "Select": {}
+   }
+  },
+  "Get-IAMPolicy": {
+   "module": "AWS.Tools.IdentityManagement",
+   "service": "iam",
+   "operation": "GetPolicy",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "PolicyArn": {
+     "position": 1
+    },
+    "Select": {}
+   }
+  },
+  "Get-IAMPolicyList": {
+   "module": "AWS.Tools.IdentityManagement",
+   "service": "iam",
+   "operation": "ListPolicies",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "Marker": {
+     "aliases": [
+      "NextToken"
+     ]
+    },
+    "MaxItem": {
+     "aliases": [
+      "MaxItems"
+     ]
+    },
+    "NoAutoIteration": {
+     "switch": true
+    },
+    "OnlyAttached": {},
+    "PathPrefix": {},
+    "PolicyUsageFilter": {},
+    "Scope": {},
+    "Select": {}
+   }
+  },
+  "Get-IAMPolicyVersion": {
+   "module": "AWS.Tools.IdentityManagement",
+   "service": "iam",
+   "operation": "GetPolicyVersion",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "PolicyArn": {
+     "position": 2
+    },
+    "Select": {},
+    "VersionId": {
+     "position": 3
+    }
+   }
+  },
+  "Get-IAMRole": {
+   "module": "AWS.Tools.IdentityManagement",
+   "service": "iam",
+   "operation": "GetRole",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "RoleName": {
+     "position": 1
+    },
+    "Select": {}
+   }
+  },
+  "Get-IAMRoleList": {
+   "module": "AWS.Tools.IdentityManagement",
+   "service": "iam",
+   "operation": "ListRoles",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "Marker": {
+     "aliases": [
+      "NextToken"
+     ]
+    },
+    "MaxItem": {
+     "aliases": [
+      "MaxItems"
+     ]
+    },
+    "NoAutoIteration": {
+     "switch": true
+    },
+    "PathPrefix": {
+     "position": 1
+    },
+    "Select": {}
+   }
+  },
+  "Get-IAMRolePolicy": {
+   "module": "AWS.Tools.IdentityManagement",
+   "service": "iam",
+   "operation": "GetRolePolicy",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "PolicyName": {
+     "position": 2
+    },
+    "RoleName": {
+     "position": 1
+    },
+    "Select": {}
+   }
+  },
+  "Get-IAMRolePolicyList": {
+   "module": "AWS.Tools.IdentityManagement",
+   "service": "iam",
+   "operation": "ListRolePolicies",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "Marker": {
+     "aliases": [
+      "NextToken"
+     ]
+    },
+    "MaxItem": {
+     "aliases": [
+      "MaxItems"
+     ]
+    },
+    "NoAutoIteration": {
+     "switch": true
+    },
+    "RoleName": {
+     "position": 1
+    },
+    "Select": {}
+   }
+  },
+  "Get-IAMUser": {
+   "module": "AWS.Tools.IdentityManagement",
+   "service": "iam",
+   "operation": "GetUser",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "Select": {},
+    "UserName": {
+     "position": 1
+    }
+   }
+  },
+  "Get-IAMUserList": {
+   "module": "AWS.Tools.IdentityManagement",
+   "service": "iam",
+   "operation": "ListUsers",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "Marker": {
+     "aliases": [
+      "NextToken"
+     ]
+    },
+    "MaxItem": {
+     "aliases": [
+      "MaxItems"
+     ]
+    },
+    "NoAutoIteration": {
+     "switch": true
+    },
+    "PathPrefix": {
+     "position": 1
+    },
+    "Select": {}
+   }
+  },
+  "Get-LMAccountSetting": {
+   "module": "AWS.Tools.Lambda",
+   "service": "lambda",
+   "operation": "GetAccountSettings",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "Select": {}
+   }
+  },
+  "Get-LMAlias": {
+   "module": "AWS.Tools.Lambda",
+   "service": "lambda",
+   "operation": "GetAlias",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "FunctionName": {
+     "position": 1
+    },
+    "Name": {},
+    "Select": {}
+   }
+  },
+  "Get-LMAliasList": {
+   "module": "AWS.Tools.Lambda",
+   "service": "lambda",
+   "operation": "ListAliases",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "FunctionName": {
+     "position": 1
+    },
+    "FunctionVersion": {},
+    "Marker": {
+     "aliases": [
+      "NextToken"
+     ]
+    },
+    "MaxItem": {
+     "aliases": [
+      "MaxItems"
+     ]
+    },
+    "NoAutoIteration": {
+     "switch": true
+    },
+    "Select": {}
+   }
+  },
+  "Get-LMEventSourceMappingList": {
+   "module": "AWS.Tools.Lambda",
+   "service": "lambda",
+   "operation": "ListEventSourceMappings",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "EventSourceArn": {},
+    "FunctionName": {
+     "position": 1
+    },
+    "Marker": {
+     "aliases": [
+      "NextToken"
+     ]
+    },
+    "MaxItem": {
+     "aliases": [
+      "MaxItems"
+     ]
+    },
+    "NoAutoIteration": {
+     "switch": true
+    },
+    "Select": {}
+   }
+  },
+  "Get-LMFunction": {
+   "module": "AWS.Tools.Lambda",
+   "service": "lambda",
+   "operation": "GetFunction",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "FunctionName": {
+     "position": 1
+    },
+    "Qualifier": {},
+    "Select": {}
+   }
+  },
+  "Get-LMFunctionConfiguration": {
+   "module": "AWS.Tools.Lambda",
+   "service": "lambda",
+   "operation": "GetFunctionConfiguration",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "FunctionName": {
+     "position": 1
+    },
+    "Qualifier": {},
+    "Select": {}
+   }
+  },
+  "Get-LMFunctionList": {
+   "module": "AWS.Tools.Lambda",
+   "service": "lambda",
+   "operation": "ListFunctions",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "FunctionVersion": {},
+    "Marker": {
+     "aliases": [
+      "NextToken"
+     ]
+    },
+    "MasterRegion": {},
+    "MaxItem": {
+     "aliases": [
+      "MaxItems"
+     ]
+    },
+    "NoAutoIteration": {
+     "switch": true
+    },
+    "Select": {}
+   }
+  },
+  "Get-LMLayerVersionList": {
+   "module": "AWS.Tools.Lambda",
+   "service": "lambda",
+   "operation": "ListLayerVersions",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "CompatibleArchitecture": {},
+    "CompatibleRuntime": {},
+    "LayerName": {},
+    "Marker": {
+     "aliases": [
+      "NextToken"
+     ]
+    },
+    "MaxItem": {
+     "aliases": [
+      "MaxItems"
+     ]
+    },
+    "NoAutoIteration": {
+     "switch": true
+    },
+    "Select": {}
+   }
+  },
+  "Get-LMPolicy": {
+   "module": "AWS.Tools.Lambda",
+   "service": "lambda",
+   "operation": "GetPolicy",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "FunctionName": {
+     "position": 1
+    },
+    "Qualifier": {},
+    "Select": {}
+   }
+  },
+  "Get-LMVersionsByFunction": {
+   "module": "AWS.Tools.Lambda",
+   "service": "lambda",
+   "operation": "ListVersionsByFunction",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "FunctionName": {
+     "position": 1
+    },
+    "Marker": {
+     "aliases": [
+      "NextToken"
+     ]
+    },
+    "MaxItem": {
+     "aliases": [
+      "MaxItems"
+     ]
+    },
+    "NoAutoIteration": {
+     "switch": true
+    },
+    "Select": {}
+   }
+  },
+  "Get-S3Bucket": {
+   "module": "AWS.Tools.S3",
+   "service": "s3",
+   "operation": "ListBuckets",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "BucketName": {
+     "position": 1
+    },
+    "BucketRegion": {},
+    "ContinuationToken": {
+     "aliases": [
+      "NextToken"
+     ]
+    },
+    "ForcePathStyleAddressing": {},
+    "MaxBucket": {
+     "aliases": [
+      "MaxBuckets",
+      "MaxItems"
+     ]
+    },
+    "NoAutoIteration": {
+     "switch": true
+    },
+    "Prefix": {},
+    "Select": {},
+    "UseAccelerateEndpoint": {
+     "switch": true
+    },
+    "UseDualstackEndpoint": {
+     "switch": true
+    }
+   }
+  },
+  "Get-S3BucketEncryption": {
+   "module": "AWS.Tools.S3",
+   "service": "s3",
+   "operation": "GetBucketEncryption",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "BucketName": {
+     "position": 1
+    },
+    "ExpectedBucketOwner": {},
+    "ForcePathStyleAddressing": {},
+    "Select": {},
+    "UseAccelerateEndpoint": {
+     "switch": true
+    },
+    "UseDualstackEndpoint": {
+     "switch": true
+    }
+   }
+  },
+  "Get-S3BucketLocation": {
+   "module": "AWS.Tools.S3",
+   "service": "s3",
+   "operation": "GetBucketLocation",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "BucketName": {
+     "position": 1
+    },
+    "ExpectedBucketOwner": {},
+    "ForcePathStyleAddressing": {},
+    "Select": {},
+    "UseAccelerateEndpoint": {
+     "switch": true
+    },
+    "UseDualstackEndpoint": {
+     "switch": true
+    }
+   }
+  },
+  "Get-S3BucketPolicy": {
+   "module": "AWS.Tools.S3",
+   "service": "s3",
+   "operation": "GetBucketPolicy",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "BucketName": {
+     "position": 1
+    },
+    "ExpectedBucketOwner": {},
+    "ForcePathStyleAddressing": {},
+    "Select": {},
+    "UseAccelerateEndpoint": {
+     "switch": true
+    },
+    "UseDualstackEndpoint": {
+     "switch": true
+    }
+   }
+  },
+  "Get-S3BucketTagging": {
+   "module": "AWS.Tools.S3",
+   "service": "s3",
+   "operation": "GetBucketTagging",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "BucketName": {
+     "position": 1
+    },
+    "ExpectedBucketOwner": {},
+    "ForcePathStyleAddressing": {},
+    "Select": {},
+    "UseAccelerateEndpoint": {
+     "switch": true
+    },
+    "UseDualstackEndpoint": {
+     "switch": true
+    }
+   }
+  },
+  "Get-S3BucketVersioning": {
+   "module": "AWS.Tools.S3",
+   "service": "s3",
+   "operation": "GetBucketVersioning",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "BucketName": {
+     "position": 1
+    },
+    "ExpectedBucketOwner": {},
+    "ForcePathStyleAddressing": {},
+    "Select": {},
+    "UseAccelerateEndpoint": {
+     "switch": true
+    },
+    "UseDualstackEndpoint": {
+     "switch": true
+    }
+   }
+  },
+  "Get-S3Object": {
+   "module": "AWS.Tools.S3",
+   "service": "s3",
+   "operation": "ListObjects",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "BucketName": {
+     "position": 1
+    },
+    "Delimiter": {},
+    "EnableLegacyKeyCleaning": {
+     "switch": true
+    },
+    "Encoding": {},
+    "ExpectedBucketOwner": {},
+    "ForcePathStyleAddressing": {},
+    "Key": {
+     "position": 2
+    },
+    "Marker": {
+     "aliases": [
+      "NextToken"
+     ]
+    },
+    "MaxKey": {
+     "aliases": [
+      "MaxItems",
+      "MaxKeys"
+     ]
+    },
+    "NoAutoIteration": {
+     "switch": true
+    },
+    "OptionalObjectAttribute": {
+     "aliases": [
+      "OptionalObjectAttributes"
+     ]
+    },
+    "Prefix": {
+     "aliases": [
+      "KeyPrefix"
+     ],
+     "position": 2
+    },
+    "RequestPayer": {},
+    "Select": {},
+    "UseAccelerateEndpoint": {
+     "switch": true
+    },
+    "UseDualstackEndpoint": {
+     "switch": true
+    }
+   }
+  },
+  "Get-S3ObjectMetadata": {
+   "module": "AWS.Tools.S3",
+   "service": "s3",
+   "operation": "GetObjectMetadata",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "BucketName": {
+     "position": 1
+    },
+    "ChecksumMode": {},
+    "EtagToMatch": {},
+    "EtagToNotMatch": {},
+    "ExpectedBucketOwner": {},
+    "ForcePathStyleAddressing": {},
+    "Key": {
+     "position": 2
+    },
+    "ModifiedSinceDate": {},
+    "PartNumber": {},
+    "Range": {},
+    "RequestPayer": {},
+    "ResponseCacheControl": {},
+    "ResponseContentDisposition": {},
+    "ResponseContentEncoding": {},
+    "ResponseContentLanguage": {},
+    "ResponseContentType": {},
+    "ResponseExpire": {
+     "aliases": [
+      "ResponseExpires"
+     ]
+    },
+    "Select": {},
+    "ServerSideEncryptionCustomerMethod": {},
+    "ServerSideEncryptionCustomerProvidedKey": {},
+    "ServerSideEncryptionCustomerProvidedKeyMD5": {},
+    "UnmodifiedSinceDate": {},
+    "UseAccelerateEndpoint": {
+     "switch": true
+    },
+    "UseDualstackEndpoint": {
+     "switch": true
+    },
+    "VersionId": {}
+   }
+  },
+  "Get-S3ObjectTagSet": {
+   "module": "AWS.Tools.S3",
+   "service": "s3",
+   "operation": "GetObjectTagging",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "BucketName": {
+     "position": 2
+    },
+    "ExpectedBucketOwner": {},
+    "ForcePathStyleAddressing": {},
+    "Key": {
+     "position": 1
+    },
+    "RequestPayer": {},
+    "Select": {},
+    "UseAccelerateEndpoint": {
+     "switch": true
+    },
+    "UseDualstackEndpoint": {
+     "switch": true
+    },
+    "VersionId": {}
+   }
+  },
+  "Get-S3ObjectV2": {
+   "module": "AWS.Tools.S3",
+   "service": "s3",
+   "operation": "ListObjectsV2",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "BucketName": {
+     "position": 1
+    },
+    "ContinuationToken": {
+     "aliases": [
+      "NextToken"
+     ]
+    },
+    "Delimiter": {},
+    "EnableLegacyKeyCleaning": {
+     "switch": true
+    },
+    "Encoding": {},
+    "ExpectedBucketOwner": {},
+    "FetchOwner": {},
+    "ForcePathStyleAddressing": {},
+    "Key": {
+     "position": 2
+    },
+    "MaxKey": {
+     "aliases": [
+      "MaxItems",
+      "MaxKeys"
+     ]
+    },
+    "NoAutoIteration": {
+     "switch": true
+    },
+    "OptionalObjectAttribute": {
+     "aliases": [
+      "OptionalObjectAttributes"
+     ]
+    },
+    "Prefix": {
+     "position": 2
+    },
+    "RequestPayer": {},
+    "Select": {},
+    "StartAfter": {},
+    "UseAccelerateEndpoint": {
+     "switch": true
+    },
+    "UseDualstackEndpoint": {
+     "switch": true
+    }
+   }
+  },
+  "Get-S3PreSignedURL": {
+   "module": "AWS.Tools.S3",
+   "service": "s3",
+   "operation": "(local signing, no request)",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "BucketName": {
+     "position": 1
+    },
+    "ContentType": {},
+    "Expire": {
+     "aliases": [
+      "Expires"
+     ]
+    },
+    "ForcePathStyleAddressing": {},
+    "Key": {
+     "position": 2
+    },
+    "PartNumber": {},
+    "Protocol": {},
+    "RequestorPay": {
+     "switch": true
+    },
+    "ResponseHeaderOverrides_CacheControl": {},
+    "ResponseHeaderOverrides_ContentDisposition": {},
+    "ResponseHeaderOverrides_ContentEncoding": {},
+    "ResponseHeaderOverrides_ContentLanguage": {},
+    "ResponseHeaderOverrides_ContentType": {},
+    "ResponseHeaderOverrides_Expire": {
+     "aliases": [
+      "ResponseHeaderOverrides_Expires"
+     ]
+    },
+    "ServerSideEncryptionCustomerMethod": {},
+    "ServerSideEncryptionKeyManagementServiceKeyId": {},
+    "ServerSideEncryptionMethod": {},
+    "UploadId": {},
+    "UseAccelerateEndpoint": {
+     "switch": true
+    },
+    "UseDualstackEndpoint": {
+     "switch": true
+    },
+    "Verb": {},
+    "VersionId": {}
+   }
+  },
+  "Get-S3PublicAccessBlock": {
+   "module": "AWS.Tools.S3",
+   "service": "s3",
+   "operation": "GetPublicAccessBlock",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "BucketName": {
+     "position": 1
+    },
+    "ExpectedBucketOwner": {},
+    "ForcePathStyleAddressing": {},
+    "Select": {},
+    "UseAccelerateEndpoint": {
+     "switch": true
+    },
+    "UseDualstackEndpoint": {
+     "switch": true
+    }
+   }
+  },
+  "Get-S3Version": {
+   "module": "AWS.Tools.S3",
+   "service": "s3",
+   "operation": "ListVersions",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "BucketName": {
+     "position": 1
+    },
+    "Delimiter": {},
+    "Encoding": {},
+    "ExpectedBucketOwner": {},
+    "ForcePathStyleAddressing": {},
+    "KeyMarker": {
+     "aliases": [
+      "NextToken"
+     ]
+    },
+    "MaxKey": {
+     "aliases": [
+      "MaxItems",
+      "MaxKeys"
+     ]
+    },
+    "NoAutoIteration": {
+     "switch": true
+    },
+    "OptionalObjectAttribute": {
+     "aliases": [
+      "OptionalObjectAttributes"
+     ]
+    },
+    "Prefix": {
+     "position": 2
+    },
+    "RequestPayer": {},
+    "Select": {},
+    "UseAccelerateEndpoint": {
+     "switch": true
+    },
+    "UseDualstackEndpoint": {
+     "switch": true
+    },
+    "VersionIdMarker": {}
+   }
+  },
+  "Get-SSMCommandInvocation": {
+   "module": "AWS.Tools.SimpleSystemsManagement",
+   "service": "ssm",
+   "operation": "ListCommandInvocations",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "CommandId": {},
+    "Detail": {
+     "aliases": [
+      "Details"
+     ]
+    },
+    "Filter": {
+     "aliases": [
+      "Filters"
+     ]
+    },
+    "InstanceId": {
+     "position": 1
+    },
+    "MaxResult": {
+     "aliases": [
+      "MaxItems",
+      "MaxResults"
+     ]
+    },
+    "NextToken": {},
+    "NoAutoIteration": {
+     "switch": true
+    },
+    "Select": {}
+   }
+  },
+  "Get-SSMCommandInvocationDetail": {
+   "module": "AWS.Tools.SimpleSystemsManagement",
+   "service": "ssm",
+   "operation": "GetCommandInvocation",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "CommandId": {},
+    "InstanceId": {
+     "position": 1
+    },
+    "PluginName": {},
+    "Select": {}
+   }
+  },
+  "Get-SSMDocument": {
+   "module": "AWS.Tools.SimpleSystemsManagement",
+   "service": "ssm",
+   "operation": "GetDocument",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "DocumentFormat": {},
+    "DocumentVersion": {},
+    "Name": {},
+    "Select": {},
+    "VersionName": {}
+   }
+  },
+  "Get-SSMDocumentList": {
+   "module": "AWS.Tools.SimpleSystemsManagement",
+   "service": "ssm",
+   "operation": "ListDocuments",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "DocumentFilterList": {},
+    "Filter": {
+     "aliases": [
+      "Filters"
+     ]
+    },
+    "MaxResult": {
+     "aliases": [
+      "MaxItems",
+      "MaxResults"
+     ]
+    },
+    "NextToken": {},
+    "NoAutoIteration": {
+     "switch": true
+    },
+    "Select": {}
+   }
+  },
+  "Get-SSMInstanceInformation": {
+   "module": "AWS.Tools.SimpleSystemsManagement",
+   "service": "ssm",
+   "operation": "DescribeInstanceInformation",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "Filter": {
+     "aliases": [
+      "Filters"
+     ]
+    },
+    "InstanceInformationFilterList": {},
+    "MaxResult": {
+     "aliases": [
+      "MaxItems",
+      "MaxResults"
+     ]
+    },
+    "NextToken": {},
+    "NoAutoIteration": {
+     "switch": true
+    },
+    "Select": {}
+   }
+  },
+  "Get-SSMParameter": {
+   "module": "AWS.Tools.SimpleSystemsManagement",
+   "service": "ssm",
+   "operation": "GetParameter",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "Name": {
+     "position": 1
+    },
+    "Select": {},
+    "WithDecryption": {}
+   }
+  },
+  "Get-SSMParameterHistory": {
+   "module": "AWS.Tools.SimpleSystemsManagement",
+   "service": "ssm",
+   "operation": "GetParameterHistory",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "MaxResult": {
+     "aliases": [
+      "MaxItems",
+      "MaxResults"
+     ]
+    },
+    "Name": {
+     "position": 1
+    },
+    "NextToken": {},
+    "NoAutoIteration": {
+     "switch": true
+    },
+    "Select": {},
+    "WithDecryption": {}
+   }
+  },
+  "Get-SSMParameterList": {
+   "module": "AWS.Tools.SimpleSystemsManagement",
+   "service": "ssm",
+   "operation": "DescribeParameters",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "Filter": {
+     "aliases": [
+      "Filters"
+     ]
+    },
+    "MaxResult": {
+     "aliases": [
+      "MaxItems",
+      "MaxResults"
+     ]
+    },
+    "NextToken": {},
+    "NoAutoIteration": {
+     "switch": true
+    },
+    "ParameterFilter": {
+     "aliases": [
+      "ParameterFilters"
+     ]
+    },
+    "Select": {},
+    "Shared": {}
+   }
+  },
+  "Get-SSMParameterValue": {
+   "module": "AWS.Tools.SimpleSystemsManagement",
+   "service": "ssm",
+   "operation": "GetParameters",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "Name": {
+     "aliases": [
+      "Names"
+     ]
+    },
+    "Select": {},
+    "WithDecryption": {}
+   }
+  },
+  "Get-SSMParametersByPath": {
+   "module": "AWS.Tools.SimpleSystemsManagement",
+   "service": "ssm",
+   "operation": "GetParametersByPath",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "MaxResult": {
+     "aliases": [
+      "MaxItems",
+      "MaxResults"
+     ]
+    },
+    "NextToken": {},
+    "NoAutoIteration": {
+     "switch": true
+    },
+    "ParameterFilter": {
+     "aliases": [
+      "ParameterFilters"
+     ]
+    },
+    "Path": {
+     "position": 1
+    },
+    "Recursive": {},
+    "Select": {},
+    "WithDecryption": {}
+   }
+  },
+  "Get-STSAccessKeyInfo": {
+   "module": "AWS.Tools.SecurityToken",
+   "service": "sts",
+   "operation": "GetAccessKeyInfo",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "IdOfAccessKey": {
+     "position": 1
+    },
+    "Select": {}
+   }
+  },
+  "Get-STSCallerIdentity": {
+   "module": "AWS.Tools.SecurityToken",
+   "service": "sts",
+   "operation": "GetCallerIdentity",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "Select": {}
+   }
+  },
+  "Get-STSFederationToken": {
+   "module": "AWS.Tools.SecurityToken",
+   "service": "sts",
+   "operation": "GetFederationToken",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "Get-STSSessionToken": {
+   "module": "AWS.Tools.SecurityToken",
+   "service": "sts",
+   "operation": "GetSessionToken",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "Invoke-BARAgent": {
+   "module": "AWS.Tools.BedrockAgentRuntime",
+   "service": "bedrock-agent-runtime",
+   "operation": "InvokeAgent",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "Invoke-BARRetrieve": {
+   "module": "AWS.Tools.BedrockAgentRuntime",
+   "service": "bedrock-agent-runtime",
+   "operation": "Retrieve",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "Invoke-BDRRConverse": {
+   "module": "AWS.Tools.BedrockRuntime",
+   "service": "bedrock-runtime",
+   "operation": "Converse",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "Invoke-BDRRModel": {
+   "module": "AWS.Tools.BedrockRuntime",
+   "service": "bedrock-runtime",
+   "operation": "InvokeModel",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "Invoke-LMFunction": {
+   "module": "AWS.Tools.Lambda",
+   "service": "lambda",
+   "operation": "Invoke",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "Measure-CFNTemplateCost": {
+   "module": "AWS.Tools.CloudFormation",
+   "service": "cloudformation",
+   "operation": "EstimateTemplateCost",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "Force": {
+     "switch": true
+    },
+    "Parameter": {
+     "aliases": [
+      "Parameters"
+     ]
+    },
+    "Select": {},
+    "TemplateBody": {
+     "position": 1
+    },
+    "TemplateURL": {}
+   }
+  },
+  "New-AABAgent": {
+   "module": "AWS.Tools.BedrockAgent",
+   "service": "bedrock-agent",
+   "operation": "CreateAgent",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "New-BDRGuardrail": {
+   "module": "AWS.Tools.Bedrock",
+   "service": "bedrock",
+   "operation": "CreateGuardrail",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "New-CFNChangeSet": {
+   "module": "AWS.Tools.CloudFormation",
+   "service": "cloudformation",
+   "operation": "CreateChangeSet",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "New-CFNStack": {
+   "module": "AWS.Tools.CloudFormation",
+   "service": "cloudformation",
+   "operation": "CreateStack",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "New-CFNStackSet": {
+   "module": "AWS.Tools.CloudFormation",
+   "service": "cloudformation",
+   "operation": "CreateStackSet",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "New-IAMAccessKey": {
+   "module": "AWS.Tools.IdentityManagement",
+   "service": "iam",
+   "operation": "CreateAccessKey",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "New-IAMPolicy": {
+   "module": "AWS.Tools.IdentityManagement",
+   "service": "iam",
+   "operation": "CreatePolicy",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "New-IAMPolicyVersion": {
+   "module": "AWS.Tools.IdentityManagement",
+   "service": "iam",
+   "operation": "CreatePolicyVersion",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "New-IAMRole": {
+   "module": "AWS.Tools.IdentityManagement",
+   "service": "iam",
+   "operation": "CreateRole",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "New-IAMUser": {
+   "module": "AWS.Tools.IdentityManagement",
+   "service": "iam",
+   "operation": "CreateUser",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "New-LMAlias": {
+   "module": "AWS.Tools.Lambda",
+   "service": "lambda",
+   "operation": "CreateAlias",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "New-S3Bucket": {
+   "module": "AWS.Tools.S3",
+   "service": "s3",
+   "operation": "CreateBucket",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "Publish-LMFunction": {
+   "module": "AWS.Tools.Lambda",
+   "service": "lambda",
+   "operation": "CreateFunction",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "Publish-LMVersion": {
+   "module": "AWS.Tools.Lambda",
+   "service": "lambda",
+   "operation": "PublishVersion",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "Read-S3Object": {
+   "module": "AWS.Tools.S3",
+   "service": "s3",
+   "operation": "GetObject",
+   "read_only": true,
+   "pre_approval": true,
+   "local_write_parameters": [
+    "File",
+    "Folder"
+   ],
+   "download_parameters": [],
+   "parameters": {
+    "BucketName": {
+     "position": 1
+    },
+    "ChecksumMode": {},
+    "ConcurrentServiceRequest": {
+     "aliases": [
+      "ConcurrentServiceRequests"
+     ]
+    },
+    "DisableSlashCorrection": {},
+    "DownloadFilesConcurrently": {
+     "switch": true
+    },
+    "EnableLegacyKeyCleaning": {
+     "switch": true
+    },
+    "FailurePolicy": {},
+    "File": {
+     "position": 3
+    },
+    "Folder": {
+     "aliases": [
+      "Directory"
+     ],
+     "position": 3
+    },
+    "ForcePathStyleAddressing": {},
+    "Key": {
+     "position": 2
+    },
+    "KeyPrefix": {
+     "aliases": [
+      "Prefix"
+     ],
+     "position": 2
+    },
+    "ModifiedSinceDate": {},
+    "MultipartDownloadType": {},
+    "PartSize": {},
+    "S3Object": {},
+    "ServerSideEncryptionCustomerMethod": {},
+    "ServerSideEncryptionCustomerProvidedKey": {},
+    "ServerSideEncryptionCustomerProvidedKeyMD5": {},
+    "UnmodifiedSinceDate": {},
+    "UseAccelerateEndpoint": {
+     "switch": true
+    },
+    "UseDualstackEndpoint": {
+     "switch": true
+    },
+    "UseMultipartDownload": {
+     "switch": true
+    },
+    "VersionId": {
+     "aliases": [
+      "Version"
+     ],
+     "position": 4
+    }
+   }
+  },
+  "Register-IAMRolePolicy": {
+   "module": "AWS.Tools.IdentityManagement",
+   "service": "iam",
+   "operation": "AttachRolePolicy",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "Remove-AABAgent": {
+   "module": "AWS.Tools.BedrockAgent",
+   "service": "bedrock-agent",
+   "operation": "DeleteAgent",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "Remove-BDRGuardrail": {
+   "module": "AWS.Tools.Bedrock",
+   "service": "bedrock",
+   "operation": "DeleteGuardrail",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "Remove-CFNChangeSet": {
+   "module": "AWS.Tools.CloudFormation",
+   "service": "cloudformation",
+   "operation": "DeleteChangeSet",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "Remove-CFNStack": {
+   "module": "AWS.Tools.CloudFormation",
+   "service": "cloudformation",
+   "operation": "DeleteStack",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "Remove-IAMPolicy": {
+   "module": "AWS.Tools.IdentityManagement",
+   "service": "iam",
+   "operation": "DeletePolicy",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "Remove-IAMRole": {
+   "module": "AWS.Tools.IdentityManagement",
+   "service": "iam",
+   "operation": "DeleteRole",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "Remove-IAMRolePolicy": {
+   "module": "AWS.Tools.IdentityManagement",
+   "service": "iam",
+   "operation": "DeleteRolePolicy",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "Remove-LMFunction": {
+   "module": "AWS.Tools.Lambda",
+   "service": "lambda",
+   "operation": "DeleteFunction",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "Remove-LMPermission": {
+   "module": "AWS.Tools.Lambda",
+   "service": "lambda",
+   "operation": "RemovePermission",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "Remove-S3Bucket": {
+   "module": "AWS.Tools.S3",
+   "service": "s3",
+   "operation": "DeleteBucket",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "Remove-S3BucketPolicy": {
+   "module": "AWS.Tools.S3",
+   "service": "s3",
+   "operation": "DeleteBucketPolicy",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "Remove-S3Object": {
+   "module": "AWS.Tools.S3",
+   "service": "s3",
+   "operation": "DeleteObjects",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "Remove-SSMParameter": {
+   "module": "AWS.Tools.SimpleSystemsManagement",
+   "service": "ssm",
+   "operation": "DeleteParameter",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "Resume-CFNUpdateRollback": {
+   "module": "AWS.Tools.CloudFormation",
+   "service": "cloudformation",
+   "operation": "ContinueUpdateRollback",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "Send-SSMCommand": {
+   "module": "AWS.Tools.SimpleSystemsManagement",
+   "service": "ssm",
+   "operation": "SendCommand",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "Set-CFNStackPolicy": {
+   "module": "AWS.Tools.CloudFormation",
+   "service": "cloudformation",
+   "operation": "SetStackPolicy",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "Set-S3BucketEncryption": {
+   "module": "AWS.Tools.S3",
+   "service": "s3",
+   "operation": "PutBucketEncryption",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "Start-CFNChangeSet": {
+   "module": "AWS.Tools.CloudFormation",
+   "service": "cloudformation",
+   "operation": "ExecuteChangeSet",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "Start-CFNStackDriftDetection": {
+   "module": "AWS.Tools.CloudFormation",
+   "service": "cloudformation",
+   "operation": "DetectStackDrift",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "Start-SSMAutomationExecution": {
+   "module": "AWS.Tools.SimpleSystemsManagement",
+   "service": "ssm",
+   "operation": "StartAutomationExecution",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "Start-SSMSession": {
+   "module": "AWS.Tools.SimpleSystemsManagement",
+   "service": "ssm",
+   "operation": "StartSession",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "Stop-CFNUpdateStack": {
+   "module": "AWS.Tools.CloudFormation",
+   "service": "cloudformation",
+   "operation": "CancelUpdateStack",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "Test-CFNTemplate": {
+   "module": "AWS.Tools.CloudFormation",
+   "service": "cloudformation",
+   "operation": "ValidateTemplate",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "Select": {},
+    "TemplateBody": {
+     "position": 1
+    },
+    "TemplateURL": {}
+   }
+  },
+  "Test-IAMCustomPolicy": {
+   "module": "AWS.Tools.IdentityManagement",
+   "service": "iam",
+   "operation": "SimulateCustomPolicy",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "ActionName": {
+     "aliases": [
+      "ActionNames"
+     ]
+    },
+    "CallerArn": {},
+    "ContextEntry": {
+     "aliases": [
+      "ContextEntries"
+     ]
+    },
+    "Marker": {
+     "aliases": [
+      "NextToken"
+     ]
+    },
+    "MaxItem": {
+     "aliases": [
+      "MaxItems"
+     ]
+    },
+    "NoAutoIteration": {
+     "switch": true
+    },
+    "OrderedOrganizationPolicyInputList": {},
+    "PermissionsBoundaryPolicyInputList": {},
+    "PolicyInputList": {},
+    "ResourceArn": {
+     "aliases": [
+      "ResourceArns"
+     ]
+    },
+    "ResourceHandlingOption": {},
+    "ResourceOwner": {},
+    "ResourcePolicy": {},
+    "Select": {}
+   }
+  },
+  "Test-IAMPrincipalPolicy": {
+   "module": "AWS.Tools.IdentityManagement",
+   "service": "iam",
+   "operation": "SimulatePrincipalPolicy",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "ActionName": {
+     "aliases": [
+      "ActionNames"
+     ]
+    },
+    "CallerArn": {},
+    "ContextEntry": {
+     "aliases": [
+      "ContextEntries"
+     ]
+    },
+    "Marker": {
+     "aliases": [
+      "NextToken"
+     ]
+    },
+    "MaxItem": {
+     "aliases": [
+      "MaxItems"
+     ]
+    },
+    "NoAutoIteration": {
+     "switch": true
+    },
+    "PermissionsBoundaryPolicyInputList": {},
+    "PolicyExclusionList": {},
+    "PolicyInputList": {},
+    "PolicySourceArn": {},
+    "ResourceArn": {
+     "aliases": [
+      "ResourceArns"
+     ]
+    },
+    "ResourceHandlingOption": {},
+    "ResourceOwner": {},
+    "ResourcePolicy": {},
+    "Select": {}
+   }
+  },
+  "Test-S3Bucket": {
+   "module": "AWS.Tools.S3",
+   "service": "s3",
+   "operation": "HeadBucket",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "BucketName": {
+     "position": 1
+    },
+    "ForcePathStyleAddressing": {},
+    "UseAccelerateEndpoint": {
+     "switch": true
+    },
+    "UseDualstackEndpoint": {
+     "switch": true
+    }
+   }
+  },
+  "Unregister-IAMRolePolicy": {
+   "module": "AWS.Tools.IdentityManagement",
+   "service": "iam",
+   "operation": "DetachRolePolicy",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "Update-CFNStack": {
+   "module": "AWS.Tools.CloudFormation",
+   "service": "cloudformation",
+   "operation": "UpdateStack",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "Update-CFNTerminationProtection": {
+   "module": "AWS.Tools.CloudFormation",
+   "service": "cloudformation",
+   "operation": "UpdateTerminationProtection",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "Update-IAMAssumeRolePolicy": {
+   "module": "AWS.Tools.IdentityManagement",
+   "service": "iam",
+   "operation": "UpdateAssumeRolePolicy",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "Update-LMFunctionCode": {
+   "module": "AWS.Tools.Lambda",
+   "service": "lambda",
+   "operation": "UpdateFunctionCode",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "Update-LMFunctionConfiguration": {
+   "module": "AWS.Tools.Lambda",
+   "service": "lambda",
+   "operation": "UpdateFunctionConfiguration",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "Use-STSRole": {
+   "module": "AWS.Tools.SecurityToken",
+   "service": "sts",
+   "operation": "AssumeRole",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "Wait-CFNStack": {
+   "module": "AWS.Tools.CloudFormation",
+   "service": "cloudformation",
+   "operation": "DescribeStacks",
+   "read_only": true,
+   "pre_approval": true,
+   "parameters": {
+    "StackName": {
+     "position": 1
+    },
+    "Status": {},
+    "Timeout": {}
+   }
+  },
+  "Write-BDRModelInvocationLoggingConfiguration": {
+   "module": "AWS.Tools.Bedrock",
+   "service": "bedrock",
+   "operation": "PutModelInvocationLoggingConfiguration",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "Write-IAMRolePolicy": {
+   "module": "AWS.Tools.IdentityManagement",
+   "service": "iam",
+   "operation": "PutRolePolicy",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "Write-S3BucketPolicy": {
+   "module": "AWS.Tools.S3",
+   "service": "s3",
+   "operation": "PutBucketPolicy",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "Write-S3BucketTagging": {
+   "module": "AWS.Tools.S3",
+   "service": "s3",
+   "operation": "PutBucketTagging",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "Write-S3BucketVersioning": {
+   "module": "AWS.Tools.S3",
+   "service": "s3",
+   "operation": "PutBucketVersioning",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "Write-S3Object": {
+   "module": "AWS.Tools.S3",
+   "service": "s3",
+   "operation": "PutObject",
+   "read_only": false,
+   "pre_approval": false
+  },
+  "Write-SSMParameter": {
+   "module": "AWS.Tools.SimpleSystemsManagement",
+   "service": "ssm",
+   "operation": "PutParameter",
+   "read_only": false,
+   "pre_approval": false
+  }
+ },
+ "opaque_commands": [
+  "Invoke-Expression",
+  "Invoke-Command",
+  "Start-Process",
+  "Start-Job",
+  "Start-ThreadJob",
+  "Invoke-Item",
+  "Add-Type",
+  "New-Alias",
+  "Set-Alias",
+  "Import-Module",
+  "New-Module",
+  "Import-Alias",
+  "Set-Item",
+  "New-PSDrive",
+  "Invoke-RestMethod",
+  "Invoke-WebRequest",
+  "ForEach-Object",
+  "Where-Object",
+  "Set-PSBreakpoint",
+  "Register-ObjectEvent",
+  "Register-EngineEvent",
+  "New-PSSession",
+  "Enter-PSSession",
+  "Invoke-History"
+ ],
+ "nested_interpreters": [
+  "powershell",
+  "pwsh",
+  "powershell_ise",
+  "cmd",
+  "bash",
+  "sh",
+  "wsl",
+  "wscript",
+  "cscript",
+  "mshta",
+  "rundll32",
+  "regsvr32",
+  "msiexec",
+  "conhost",
+  "start"
+ ],
+ "native": {
+  "git": {
+   "about": "git as both shells read it. known_subcommands: git's built-in commands (as git --list-cmds=builtins lists them) and submodule, the script git installs in its own program directory; a command a later git release adds is opaque until it is listed here; any other subcommand may be an alias from the configuration or a git-<name> program found on PATH, so it is opaque. plain_global_options, plain_environment: the global options and environment variables that change neither the configuration git obeys nor the repository it reads; program_environment: variables outside GIT_* that name a program git starts. program_options (every subcommand), program_options_by_subcommand, program_short (one-letter options, also in a cluster) and program_subcommands, program_forms: what starts another program or reaches another repository. A long option counts also when abbreviated (parse-options takes any unambiguous prefix), except where abbreviation_exceptions lists it as a real option of that subcommand. help_options: requests for help that open a manual page or a browser. pre_approval_subcommands and read_only_forms: the PowerShell allowlist before approval, which also refuses every global option but the plain ones. work_tree_writers: the subcommands that write anywhere in the work tree (the work tree as a whole is their write target). path_writers: the subcommands that write a path the command names, or a fixed one, each with: anchor, what a relative path is relative to (cwd: the directory git runs in; top: the top of its work tree, where git changes to before it reads such a value); options, the options whose value is written, each as a file, a directory (anything under it) or a prefix (files whose names start with it: anything in its directory); operands, the kind of each operand by position (null: not written; the last one repeats); values, the other options that take a value, so their values are not read as operands; default, what is written when nothing else names a target (directory: the anchor directory; or a list of fixed paths); requires, options without one of which nothing is written; nothing_with, options with which nothing is written (output to standard output); unresolved, options with which where git writes cannot be read off the command (a patch may name paths outside the work tree, a stream may name the files written, checkout-index --prefix writes every path the index holds under the prefix); forms, the first operands with which the subcommand writes, each with its own options, operands and default (the operands after the form)",
+   "known_subcommands": [
+    "add",
+    "am",
+    "annotate",
+    "apply",
+    "archive",
+    "bisect",
+    "blame",
+    "branch",
+    "bugreport",
+    "bundle",
+    "cat-file",
+    "check-attr",
+    "check-ignore",
+    "check-mailmap",
+    "check-ref-format",
+    "checkout",
+    "checkout--worker",
+    "checkout-index",
+    "cherry",
+    "cherry-pick",
+    "clean",
+    "clone",
+    "column",
+    "commit",
+    "commit-graph",
+    "commit-tree",
+    "config",
+    "count-objects",
+    "credential",
+    "credential-cache",
+    "credential-cache--daemon",
+    "credential-store",
+    "describe",
+    "diagnose",
+    "diff",
+    "diff-files",
+    "diff-index",
+    "diff-tree",
+    "difftool",
+    "fast-export",
+    "fast-import",
+    "fetch",
+    "fetch-pack",
+    "fmt-merge-msg",
+    "for-each-ref",
+    "for-each-repo",
+    "format-patch",
+    "fsck",
+    "fsck-objects",
+    "fsmonitor--daemon",
+    "gc",
+    "get-tar-commit-id",
+    "grep",
+    "hash-object",
+    "help",
+    "hook",
+    "index-pack",
+    "init",
+    "init-db",
+    "interpret-trailers",
+    "log",
+    "ls-files",
+    "ls-remote",
+    "ls-tree",
+    "mailinfo",
+    "mailsplit",
+    "maintenance",
+    "merge",
+    "merge-base",
+    "merge-file",
+    "merge-index",
+    "merge-ours",
+    "merge-recursive",
+    "merge-recursive-ours",
+    "merge-recursive-theirs",
+    "merge-subtree",
+    "merge-tree",
+    "mktag",
+    "mktree",
+    "multi-pack-index",
+    "mv",
+    "name-rev",
+    "notes",
+    "pack-objects",
+    "pack-redundant",
+    "pack-refs",
+    "patch-id",
+    "pickaxe",
+    "prune",
+    "prune-packed",
+    "pull",
+    "push",
+    "range-diff",
+    "read-tree",
+    "rebase",
+    "receive-pack",
+    "reflog",
+    "refs",
+    "remote",
+    "remote-ext",
+    "remote-fd",
+    "repack",
+    "replace",
+    "replay",
+    "rerere",
+    "reset",
+    "restore",
+    "rev-list",
+    "rev-parse",
+    "revert",
+    "rm",
+    "send-pack",
+    "shortlog",
+    "show",
+    "show-branch",
+    "show-index",
+    "show-ref",
+    "sparse-checkout",
+    "stage",
+    "stash",
+    "status",
+    "stripspace",
+    "submodule",
+    "submodule--helper",
+    "switch",
+    "symbolic-ref",
+    "tag",
+    "unpack-file",
+    "unpack-objects",
+    "update-index",
+    "update-ref",
+    "update-server-info",
+    "upload-archive",
+    "upload-archive--writer",
+    "upload-pack",
+    "var",
+    "verify-commit",
+    "verify-pack",
+    "verify-tag",
+    "version",
+    "whatchanged",
+    "worktree",
+    "write-tree"
+   ],
+   "plain_global_options": [
+    "--no-pager",
+    "-P"
+   ],
+   "plain_environment": [
+    "GIT_TERMINAL_PROMPT",
+    "GIT_OPTIONAL_LOCKS",
+    "GIT_FLUSH",
+    "GIT_ADVICE",
+    "GIT_CONFIG_NOSYSTEM",
+    "GIT_LITERAL_PATHSPECS",
+    "GIT_GLOB_PATHSPECS",
+    "GIT_NOGLOB_PATHSPECS",
+    "GIT_ICASE_PATHSPECS",
+    "GIT_AUTHOR_NAME",
+    "GIT_AUTHOR_EMAIL",
+    "GIT_AUTHOR_DATE",
+    "GIT_COMMITTER_NAME",
+    "GIT_COMMITTER_EMAIL",
+    "GIT_COMMITTER_DATE",
+    "GIT_MERGE_VERBOSITY"
+   ],
+   "program_environment": [
+    "PAGER",
+    "EDITOR",
+    "VISUAL",
+    "SSH_ASKPASS"
+   ],
+   "program_options": [
+    "--ext-diff",
+    "--textconv",
+    "--filters",
+    "--open-files-in-pager",
+    "--upload-pack",
+    "--receive-pack",
+    "--exec",
+    "--extcmd"
+   ],
+   "program_options_by_subcommand": {
+    "init": [
+     "--template"
+    ],
+    "clone": [
+     "--template",
+     "--config"
+    ]
+   },
+   "program_short": {
+    "grep": "O",
+    "rebase": "x",
+    "ls-remote": "u",
+    "clone": "uc",
+    "difftool": "x"
+   },
+   "program_subcommands": [
+    "difftool",
+    "mergetool",
+    "instaweb",
+    "web--browse",
+    "send-email",
+    "filter-branch",
+    "gui",
+    "citool",
+    "help",
+    "hook",
+    "for-each-repo",
+    "fsmonitor--daemon",
+    "credential-cache",
+    "credential-cache--daemon",
+    "submodule--helper",
+    "remote-ext",
+    "remote-fd",
+    "upload-pack",
+    "receive-pack",
+    "upload-archive",
+    "upload-archive--writer",
+    "maintenance",
+    "merge-index"
+   ],
+   "program_forms": {
+    "submodule": "foreach",
+    "bisect": "run"
+   },
+   "help_options": [
+    "--help",
+    "--help-all"
+   ],
+   "abbreviation_exceptions": {
+    "--text": [
+     "diff",
+     "log",
+     "show",
+     "grep",
+     "format-patch",
+     "diff-tree",
+     "diff-index",
+     "diff-files",
+     "whatchanged",
+     "range-diff"
+    ],
+    "--filter": [
+     "rev-list",
+     "clone",
+     "fetch",
+     "pack-objects"
+    ]
+   },
+   "work_tree_writers": [
+    "add",
+    "apply",
+    "am",
+    "checkout",
+    "cherry-pick",
+    "clean",
+    "commit",
+    "merge",
+    "mv",
+    "pull",
+    "rebase",
+    "reset",
+    "restore",
+    "revert",
+    "rm",
+    "stash",
+    "switch",
+    "clone",
+    "init",
+    "worktree",
+    "submodule",
+    "sparse-checkout",
+    "format-patch",
+    "update-index",
+    "read-tree",
+    "checkout-index",
+    "stage",
+    "init-db",
+    "rerere",
+    "merge-recursive",
+    "merge-recursive-ours",
+    "merge-recursive-theirs",
+    "merge-subtree",
+    "checkout--worker",
+    "unpack-file"
+   ],
+   "path_writers": {
+    "bugreport": {
+     "anchor": "cwd",
+     "options": {
+      "-o": "directory",
+      "--output-directory": "directory"
+     },
+     "values": [
+      "-s",
+      "--suffix"
+     ],
+     "default": "directory"
+    },
+    "diagnose": {
+     "anchor": "cwd",
+     "options": {
+      "-o": "directory",
+      "--output-directory": "directory"
+     },
+     "values": [
+      "-s",
+      "--suffix",
+      "--mode"
+     ],
+     "default": "directory"
+    },
+    "bundle": {
+     "anchor": "cwd",
+     "values": [
+      "--version"
+     ],
+     "forms": {
+      "create": {
+       "operands": [
+        "file",
+        null
+       ]
+      }
+     }
+    },
+    "merge-file": {
+     "anchor": "cwd",
+     "aliases": {
+      "-p": "--stdout"
+     },
+     "values": [
+      "-L",
+      "--marker-size",
+      "--diff-algorithm"
+     ],
+     "operands": [
+      "file",
+      null
+     ],
+     "nothing_with": [
+      "-p",
+      "--stdout",
+      "--object-id"
+     ]
+    },
+    "mailsplit": {
+     "anchor": "cwd",
+     "options": {
+      "-o": "directory"
+     }
+    },
+    "mailinfo": {
+     "anchor": "cwd",
+     "values": [
+      "--encoding",
+      "--quoted-cr"
+     ],
+     "operands": [
+      "file"
+     ]
+    },
+    "format-patch": {
+     "anchor": "cwd",
+     "options": {
+      "-o": "directory",
+      "--output-directory": "directory"
+     },
+     "nothing_with": [
+      "--stdout"
+     ]
+    },
+    "clone": {
+     "anchor": "cwd",
+     "options": {
+      "--separate-git-dir": "directory"
+     },
+     "values": [
+      "-o",
+      "--origin",
+      "-b",
+      "--branch",
+      "-u",
+      "--upload-pack",
+      "--reference",
+      "--reference-if-able",
+      "--depth",
+      "--shallow-since",
+      "--shallow-exclude",
+      "-c",
+      "--config",
+      "--server-option",
+      "-j",
+      "--jobs",
+      "--filter",
+      "--bundle-uri",
+      "--template",
+      "--ref-format",
+      "--revision"
+     ],
+     "operands": [
+      null,
+      "directory"
+     ],
+     "default": "directory"
+    },
+    "init": {
+     "anchor": "cwd",
+     "options": {
+      "--separate-git-dir": "directory"
+     },
+     "values": [
+      "--template",
+      "-b",
+      "--initial-branch",
+      "--object-format",
+      "--ref-format"
+     ],
+     "operands": [
+      "directory"
+     ]
+    },
+    "init-db": {
+     "anchor": "cwd",
+     "options": {
+      "--separate-git-dir": "directory"
+     },
+     "values": [
+      "--template",
+      "-b",
+      "--initial-branch",
+      "--object-format",
+      "--ref-format"
+     ],
+     "operands": [
+      "directory"
+     ]
+    },
+    "worktree": {
+     "anchor": "cwd",
+     "values": [
+      "-b",
+      "-B",
+      "--reason"
+     ],
+     "forms": {
+      "add": {
+       "operands": [
+        "directory",
+        null
+       ]
+      },
+      "move": {
+       "operands": [
+        "directory"
+       ]
+      },
+      "remove": {
+       "operands": [
+        "directory"
+       ]
+      },
+      "repair": {
+       "operands": [
+        "directory"
+       ]
+      }
+     }
+    },
+    "credential-store": {
+     "anchor": "cwd",
+     "values": [
+      "--file"
+     ],
+     "forms": {
+      "store": {
+       "options": {
+        "--file": "file"
+       },
+       "default": [
+        "~/.git-credentials",
+        "${XDG_CONFIG_HOME:-~/.config}/git/credentials"
+       ]
+      },
+      "erase": {
+       "options": {
+        "--file": "file"
+       },
+       "default": [
+        "~/.git-credentials",
+        "${XDG_CONFIG_HOME:-~/.config}/git/credentials"
+       ]
+      }
+     }
+    },
+    "fast-export": {
+     "anchor": "top",
+     "options": {
+      "--export-marks": "file"
+     },
+     "values": [
+      "--import-marks",
+      "--import-marks-if-exists",
+      "--signed-tags",
+      "--tag-of-filtered-object",
+      "--refspec",
+      "--anonymize-map"
+     ]
+    },
+    "fast-import": {
+     "anchor": "cwd",
+     "options": {
+      "--export-marks": "file",
+      "--export-pack-edges": "file"
+     },
+     "values": [
+      "--import-marks",
+      "--import-marks-if-exists",
+      "--cat-blob-fd",
+      "--date-format",
+      "--active-branches",
+      "--big-file-threshold",
+      "--depth",
+      "--max-pack-size"
+     ],
+     "unresolved": [
+      "--relative-marks",
+      "--allow-unsafe-features"
+     ]
+    },
+    "read-tree": {
+     "anchor": "top",
+     "options": {
+      "--index-output": "file"
+     },
+     "values": [
+      "--prefix"
+     ]
+    },
+    "apply": {
+     "anchor": "cwd",
+     "options": {
+      "--build-fake-ancestor": "file"
+     },
+     "values": [
+      "-p",
+      "-C",
+      "--exclude",
+      "--include",
+      "--directory",
+      "--whitespace"
+     ],
+     "unresolved": [
+      "--unsafe-paths"
+     ]
+    },
+    "checkout-index": {
+     "anchor": "top",
+     "values": [
+      "--stage"
+     ],
+     "unresolved": [
+      "--prefix"
+     ]
+    },
+    "pack-objects": {
+     "anchor": "top",
+     "operands": [
+      "prefix"
+     ],
+     "nothing_with": [
+      "--stdout"
+     ],
+     "values": [
+      "--window",
+      "--depth",
+      "--threads",
+      "--max-pack-size",
+      "--keep-pack",
+      "--filter",
+      "--index-version",
+      "--compression",
+      "--window-memory",
+      "--unpack-unreachable"
+     ]
+    },
+    "index-pack": {
+     "anchor": "cwd",
+     "options": {
+      "-o": "file"
+     },
+     "operands": [
+      "prefix"
+     ],
+     "values": [
+      "--threads",
+      "--max-input-size",
+      "--object-format"
+     ]
+    },
+    "repack": {
+     "anchor": "top",
+     "options": {
+      "--filter-to": "prefix",
+      "--expire-to": "prefix"
+     },
+     "values": [
+      "--window",
+      "--depth",
+      "--threads",
+      "--max-pack-size",
+      "--keep-pack",
+      "--filter",
+      "--unpack-unreachable",
+      "--geometric",
+      "--window-memory",
+      "--cruft-expiration",
+      "--max-cruft-size",
+      "--combine-cruft-below-size"
+     ]
+    },
+    "commit-graph": {
+     "anchor": "top",
+     "values": [
+      "--object-dir",
+      "--max-commits",
+      "--size-multiple",
+      "--expire-time",
+      "--max-new-filters"
+     ],
+     "forms": {
+      "write": {
+       "options": {
+        "--object-dir": "directory"
+       }
+      }
+     }
+    },
+    "multi-pack-index": {
+     "anchor": "top",
+     "values": [
+      "--object-dir",
+      "--batch-size",
+      "--preferred-pack",
+      "--refs-snapshot"
+     ],
+     "forms": {
+      "write": {
+       "options": {
+        "--object-dir": "directory"
+       }
+      },
+      "expire": {
+       "options": {
+        "--object-dir": "directory"
+       }
+      },
+      "repack": {
+       "options": {
+        "--object-dir": "directory"
+       }
+      }
+     }
+    },
+    "interpret-trailers": {
+     "anchor": "top",
+     "requires": [
+      "--in-place"
+     ],
+     "operands": [
+      "file"
+     ],
+     "values": [
+      "--trailer",
+      "--where",
+      "--if-exists",
+      "--if-missing"
+     ]
+    }
+   },
+   "pre_approval_subcommands": [
+    "status",
+    "diff",
+    "log",
+    "show",
+    "ls-files",
+    "rev-parse",
+    "blame",
+    "grep",
+    "describe",
+    "cat-file",
+    "ls-tree",
+    "shortlog",
+    "merge-base",
+    "rev-list",
+    "name-rev",
+    "branch",
+    "tag",
+    "remote",
+    "config",
+    "version"
+   ],
+   "read_only_forms": {
+    "branch": [
+     "--list",
+     "-l",
+     "-a",
+     "-r",
+     "--show-current",
+     "-v",
+     "-vv"
+    ],
+    "tag": [
+     "--list",
+     "-l"
+    ],
+    "remote": [
+     "-v",
+     "show",
+     "get-url"
+    ],
+    "config": [
+     "--get",
+     "--get-all",
+     "--list",
+     "-l",
+     "--get-regexp"
+    ]
+   }
+  },
+  "python": {
+   "names": [
+    "python3",
+    "python",
+    "py"
+   ],
+   "plugin_script_dirs": [
+    "core/scripts",
+    "skills/*/scripts"
+   ]
+  }
+ },
+ "grammar_7": [
+  {
+   "node": "PipelineChainAst",
+   "form": "Operator AndAnd",
+   "since": "7.0",
+   "handling": "analysed",
+   "desktop": "parse-error",
+   "example": "Get-Item a && Get-Item b"
+  },
+  {
+   "node": "PipelineChainAst",
+   "form": "Operator OrOr",
+   "since": "7.0",
+   "handling": "analysed",
+   "desktop": "parse-error",
+   "example": "Get-Item a || Get-Item b"
+  },
+  {
+   "node": "PipelineChainAst",
+   "form": "Background",
+   "since": "7.0",
+   "handling": "opaque",
+   "desktop": "parse-error",
+   "example": "Get-Item a && Get-Item b &"
+  },
+  {
+   "node": "PipelineAst",
+   "form": "Background",
+   "since": "6.0",
+   "handling": "opaque",
+   "desktop": "parse-error",
+   "example": "Get-Item a &"
+  },
+  {
+   "node": "TernaryExpressionAst",
+   "since": "7.0",
+   "handling": "opaque",
+   "desktop": "parse-error",
+   "example": "$x ? 'a' : 'b'"
+  },
+  {
+   "node": "BinaryExpressionAst",
+   "form": "Operator QuestionQuestion",
+   "since": "7.0",
+   "handling": "opaque",
+   "desktop": "parse-error",
+   "example": "$x ?? 'a'"
+  },
+  {
+   "node": "AssignmentStatementAst",
+   "form": "Operator QuestionQuestionEquals",
+   "since": "7.0",
+   "handling": "opaque",
+   "desktop": "parse-error",
+   "example": "$x ??= 'a'"
+  },
+  {
+   "node": "MemberExpressionAst",
+   "form": "NullConditional",
+   "since": "7.1",
+   "handling": "opaque",
+   "desktop": "parse-error",
+   "example": "${x}?.Name"
+  },
+  {
+   "node": "InvokeMemberExpressionAst",
+   "form": "NullConditional",
+   "since": "7.1",
+   "handling": "opaque",
+   "desktop": "parse-error",
+   "example": "${x}?.ToString()"
+  },
+  {
+   "node": "IndexExpressionAst",
+   "form": "NullConditional",
+   "since": "7.1",
+   "handling": "opaque",
+   "desktop": "parse-error",
+   "example": "${x}?[0]"
+  },
+  {
+   "node": "ScriptBlockAst",
+   "form": "CleanBlock",
+   "since": "7.3",
+   "handling": "opaque",
+   "desktop": "opaque",
+   "example": "clean { Remove-Item x }"
+  }
+ ]
+}

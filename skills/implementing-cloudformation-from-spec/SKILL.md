@@ -340,7 +340,8 @@ foreground with the Bash `timeout` at 600000:
 ` (unchanged, reused)` it adds when the tree matches an earlier snapshot. The script runs the baseline
 once per template on the candidate and on its baseline version, reads only
 cfn-guard's structured JSON, prints its status line first and then the report, and records its own gates
-on that snapshot. Never run `cfn-guard validate` with the baseline yourself and never read or parse its
+on that snapshot. A `Warning:` line after the status line (a process of cfn-guard's run that Windows could not
+end or check): show it to the user as printed; it changes no status or gate. Never run `cfn-guard validate` with the baseline yourself and never read or parse its
 JSON: `references/security-baseline.md` gives the exit codes, the outcomes (a finding under its IAC-SEC
 id, an unknown, not run) and what an implementing skill does with each (sections 3 to 6):
 - A finding of *New in this change* or *Attribution unknown* on a resource the plan's tasks add or change:

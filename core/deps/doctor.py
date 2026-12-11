@@ -11,7 +11,11 @@ dependency's recommended version is reported as a warning and does not change th
 node_modules/.bin/cdk) are reported and preferred; nothing is ever installed into a project.
 
 Reads only: PATH, the version output of each tool, /etc/os-release, /proc/version and the project's
-cdk.json, pom.xml and build.gradle(.kts). Writes one file: its result summary,
+cdk.json, pom.xml and build.gradle(.kts). On native Windows it also reports the host as the platform layer
+(core/platform/host.py) sees it: the Windows version and build, the architecture, the PowerShell editions
+installed, Git Bash, and whether python3 is a working interpreter, the Microsoft Store placeholder or missing;
+and the LongPathsEnabled machine setting, which setup reports and never changes. WSL is Linux here and takes
+the Linux path. Writes one file: its result summary,
 <data>/setup/doctor-last.json (the stacks checked, the required gaps, the time), which the optional
 SessionStart notice (session-notice.py) reads instead of probing tools; --no-cache skips it.
 
@@ -19,6 +23,12 @@ Usage:
   python3 -I <plugin-root>/core/deps/doctor.py --stack cdk --json
   python3 -I <plugin-root>/core/deps/doctor.py --stack all
   python3 -I <plugin-root>/core/deps/doctor.py --stack java --project ~/src/service --java-major 25
+
+Warnings: when a detect command's process teardown could not end or check every process of its run
+(Windows; POSIX reports none; core/platform/process.py), the text report has a "Warning: ..." line
+before the final status line and the JSON result a top-level "warnings" list (empty otherwise); each
+is also written to standard error as it happens (depslib.System.warn). A warning changes no status or
+exit code.
 
 Exit codes: 0 every required dependency is present; 69 a required dependency is missing, too old,
 unsupported or unusable; 2 invalid arguments; 1 the manifest is invalid.
@@ -28,7 +38,6 @@ Python 3.9 compatible, standard library only.
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import json
 import os
 import sys
@@ -37,21 +46,39 @@ from pathlib import Path
 from typing import List, Optional
 
 
-def _depslib():
-    """depslib.py, by file path from this file's own resolved directory. Setup's scripts run as `python3 -I`,
-    which keeps their directory off sys.path, and nothing is added back (TM-40). The same function opens
-    doctor.py, install.py, install-ask-hook.py and session-notice.py; depslib.load_sibling loads the rest."""
-    path = Path(__file__).resolve().parent / "depslib.py"
-    loaded = sys.modules.get("depslib")
+def _load_source(name, path):
+    """The module at path (resolved) as `name`, compiled from its source: no bytecode is read or written, so no .pyc
+    file can stand in for it and no __pycache__ is written into the plugin's tree. Setup's scripts run as
+    `python3 -I`, which keeps their directory off sys.path, and nothing is added back (TM-40). The one hand-written
+    loader of doctor.py, install.py, install-ask-hook.py and session-notice.py, identical in all four: it loads
+    depslib.py (and, in the ask hook, install_triggers.py and core/gate/ifs_paths.py), and depslib.load_sibling
+    loads the rest. A module of that name already loaded from the same file is reused; one that cannot be read or
+    compiled raises as before and is removed from sys.modules again."""
+    loaded = sys.modules.get(name)
     if loaded is not None and Path(getattr(loaded, "__file__", "") or ".").resolve() == path:
         return loaded
-    spec = importlib.util.spec_from_file_location("depslib", path)
-    mod = sys.modules["depslib"] = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
+    try:
+        import _frozen_importlib as bootstrap
+        import _frozen_importlib_external as external
+    except ImportError:
+        import importlib._bootstrap as bootstrap
+        import importlib._bootstrap_external as external
+
+    class SourceOnly(external.SourceFileLoader):
+        def get_code(self, fullname):
+            return self.source_to_code(self.get_data(self.path), self.path)
+
+    spec = bootstrap.spec_from_loader(name, SourceOnly(name, str(path)))
+    mod = sys.modules[name] = bootstrap.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(mod)
+    except BaseException:
+        sys.modules.pop(name, None)
+        raise
     return mod
 
 
-dl = _depslib()
+dl = _load_source("depslib", Path(__file__).resolve().parent / "depslib.py")
 
 GAP_STATUSES = ("missing", "too-old", "unsupported", "unusable")
 
@@ -92,21 +119,13 @@ def write_cache(setup: Path, res: dict, args: argparse.Namespace) -> None:
         pass
 
 
-def conditions_for(args: argparse.Namespace, project: Optional[Path]) -> List[str]:
-    conds = set(dl.project_conditions(project)) | set(args.conditions)
-    if args.review_auth == "aws-profile":
-        conds.add("review-aws-profile")
-    elif args.review_auth == "api-key":
-        conds.add("review-api-key")
-    return sorted(conds)
-
-
 def report(system: dl.System, args: argparse.Namespace, manifest: dict) -> dict:
     project = Path(args.project).expanduser().resolve() if args.project else None
     if project is not None and not project.is_dir():
         project = None
     plat = dl.detect_platform(system.facts())
-    conds = conditions_for(args, project)
+    host = windows_host(system) if plat["os"] == "windows" else None
+    conds = dl.active_conditions(args, project)
     ev = dl.evaluate(manifest, system, args.stack or ["all"], conds, project)
     setup = dl.data_dir(args.data_dir, system)
     rows = ev["rows"]
@@ -116,15 +135,23 @@ def report(system: dl.System, args: argparse.Namespace, manifest: dict) -> dict:
         if row["level"] == "prerequisite":
             continue
         row["offer"] = None
-        if row["status"] in GAP_STATUSES and plat["os"] != "windows":
+        if host is not None and name == "python3":
+            python3_on_windows(row, host)
+        if row["status"] in GAP_STATUSES:
             row["offer"] = offer(manifest, name, row, plat, rows, system, setup, args.java_major)
+        if host is not None and name == "python3" and row["status"] in GAP_STATUSES:
+            link = host.get("python3_link") or {}
+            if link.get("action") in ("link", "present"):
+                # A Python is installed but answers only to python or py: link it rather than install another.
+                row["offer"] = {"action": "link-python3", "text": (
+                    "every hook and skill command starts python3; make it name the installed Python by running, "
+                    f"in your own PowerShell (not through Claude Code): {link['command']}")}
         out_rows.append(row)
     required_gaps = [r["name"] for r in out_rows if r["level"] == "required" and r["status"] in GAP_STATUSES]
-    on_path = set(system.path.split(":"))
+    on_path = set(system.path.split(os.pathsep))
     path_hint = [d for d in dl.extra_bin_dirs(manifest, system) if d not in on_path]
     result = {
         "platform": plat,
-        "windows_guidance": dl.WINDOWS_GUIDANCE if plat["os"] == "windows" else None,
         "package_managers": dl.package_managers(system),
         "stacks": ev["stacks"], "conditions": ev["conditions"],
         "project": str(project) if project else None,
@@ -138,9 +165,58 @@ def report(system: dl.System, args: argparse.Namespace, manifest: dict) -> dict:
             "project_local": [r["name"] for r in out_rows if r["status"] == "project-local"],
         },
         "dirs_not_on_path": path_hint,
-        "exit": dl.EX_UNAVAILABLE if required_gaps or plat["os"] == "windows" else 0,
+        # What a Windows run's process teardown could not end or check (process.Outcome.leftover, module docstring):
+        # system.leftovers already holds each one, worded by process.leftover_warning, for every detect command run
+        # above; POSIX never adds one. A Warning: line for each precedes the final status line in print_text; it
+        # changes no status or exit code.
+        "warnings": list(system.leftovers),
+        "exit": dl.EX_UNAVAILABLE if required_gaps else 0,
     }
+    if host is not None:
+        result["host"] = host
     return result
+
+
+def windows_host(system: dl.System) -> dict:
+    """The Windows facts the doctor reports, as a JSON-ready object. A host the platform layer cannot read is
+    reported as unknown, never guessed; the dependency checks still run."""
+    facts: dict = {}
+    try:
+        h = system.host_facts()
+        facts = {"version": h.version, "build": h.build, "arch": h.arch,
+                 "powershell": [{"edition": e, "path": p} for e, p in h.powershell],
+                 "git_bash": h.git_bash, "python3": h.python3, "python3_alias": h.python3_alias,
+                 "python3_version": h.python3_version, "python3_status": h.python3_status,
+                 "python3_link_state": dl.python3_link_state(h.python3)}
+    except (OSError, AttributeError, ValueError) as exc:
+        facts = {"error": f"host facts unavailable: {exc}"}
+    if facts.get("python3_status") in ("missing", "store-placeholder", "broken"):
+        facts["python3_link"] = dl.python3_link_offer(system.path)
+    facts.update(system.windows_settings())
+    return facts
+
+
+def python3_on_windows(row: dict, host: dict) -> None:
+    """python3 on Windows, which every hook and skill command starts. The Microsoft Store placeholder answers to
+    python3 but runs no interpreter: a gap, told apart by running it (core/platform/host.py), not by its location.
+    When python3 does not resolve to a working interpreter and host["python3_link"] says setup cannot link it, the
+    note says why (report() turns a linkable one into the row's offer). A python3.exe beside
+    a python.exe that is another file (kept after an upgrade replaced python.exe) is a warning."""
+    status = host.get("python3_status")
+    if status == "store-placeholder":
+        row.update(status="missing", path=None, version=None)
+        row["notes"].append(f"{host.get('python3')} is the Microsoft Store placeholder (an App Execution Alias that "
+                            "runs no interpreter); install Python and turn the python3 alias off or put the real "
+                            "interpreter first on PATH")
+    link = host.get("python3_link")
+    if link and status in ("missing", "store-placeholder", "broken"):
+        if link["action"] not in ("link", "present"):
+            row["notes"].append(f"every hook and skill command starts python3, and setup cannot link it: "
+                                f"{link['reason']}")
+    if host.get("python3_link_state") == "stale":
+        row.setdefault("warnings", []).append(
+            f"{host.get('python3')} is not the same file as the python.exe beside it (kept after an upgrade "
+            "replaced python.exe?); delete it and create it again with bootstrap.py --link-python3")
 
 
 def _rank(level: str) -> int:
@@ -176,9 +252,9 @@ def print_text(res: dict) -> None:
     plat = res["platform"]
     wsl = " (WSL2)" if plat.get("wsl") else ""
     print(f"platform: {plat['name']}{wsl}, {plat['arch']}")
-    if res["windows_guidance"]:
-        print(res["windows_guidance"])
-        return
+    if res.get("host"):
+        for line in host_lines(res["host"]):
+            print(line)
     pms = ", ".join(sorted(res["package_managers"])) or "none found"
     print(f"package managers: {pms}")
     print(f"stacks: {', '.join(res['stacks'])}" + (f"; conditions: {', '.join(res['conditions'])}" if res["conditions"] else ""))
@@ -206,6 +282,8 @@ def print_text(res: dict) -> None:
                 print(f"{'':16}  {off['text']}")
     s = res["summary"]
     print()
+    for warning in res.get("warnings", []):
+        print(f"Warning: {warning}")
     if s["required_gaps"]:
         print(f"required gaps: {', '.join(s['required_gaps'])}")
     else:
@@ -216,12 +294,33 @@ def print_text(res: dict) -> None:
         print(f"not on PATH (setup installs here): {', '.join(res['dirs_not_on_path'])}")
 
 
+def host_lines(host: dict) -> List[str]:
+    if host.get("error"):
+        lines = [host["error"]]
+    else:
+        build = f" (build {host['build']})" if host.get("build") else ""
+        shells = ", ".join(f"{s['edition']} {s['path']}" for s in host.get("powershell", [])) or "none found"
+        py = host.get("python3_status")
+        py_text = {"working": f"{host.get('python3')} ({host.get('python3_version')})",
+                   "store-placeholder": f"{host.get('python3')} is the Microsoft Store placeholder, not an interpreter",
+                   "broken": f"{host.get('python3')} does not run",
+                   "missing": "not on PATH"}.get(py, f"{host.get('python3')} ({py})")
+        lines = [f"windows: {host.get('version')}{build}, {host.get('arch')}",
+                 f"powershell: {shells}",
+                 f"git bash: {host.get('git_bash') or 'not found'}",
+                 f"python3: {py_text}"]
+    if "long_paths_enabled" in host:
+        state = {True: "enabled", False: "disabled", None: "unknown"}[host["long_paths_enabled"]]
+        lines.append(f"long paths (LongPathsEnabled): {state}; reported, never changed by setup")
+    return lines
+
+
 def main(argv: Optional[List[str]] = None, system: Optional[dl.System] = None,
          manifest: Optional[dict] = None) -> int:
     try:
         args = build_parser().parse_args(argv)
     except SystemExit as exc:
-        return int(exc.code or 0) and 2
+        return 2 if exc.code else 0
     manifest = manifest if manifest is not None else dl.load_manifest()
     errors = dl.validate_manifest(manifest)
     if errors:

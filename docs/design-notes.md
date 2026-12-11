@@ -105,9 +105,9 @@ model's TM-47, TM-55, TM-57 to TM-62):
 - **No bytecode cache.** The dispatcher's checks and `ifs_paths.py` are compiled from source on every call
   that loads them and no `.pyc` is read or written for those modules; the former cache under the plugin data
   directory let a planted `.pyc` run inside every hook call in a session the gate did not protect. The
-  modules a check loads itself (`depslib.py`, `install.py`) and the standard library keep Python's normal
-  loader. The price is the compile time of the checks on the calls that load them; calls no check can
-  decide still load nothing
+  standard library keeps Python's normal loader; every other loader of the plugin's own modules follows the
+  same rule ("Source-only loading", under the platform layer). The price is the compile time of the checks on
+  the calls that load them; calls no check can decide still load nothing
 - **The timing log stays in the hooks, hardened.** The eval runner's per-check timeline needs each check's
   duration from inside the dispatcher, which an external runner cannot measure, so the log was kept rather
   than removed. It is confined to `~/.local/state/implement-from-spec/hook-timing/` (a bare `<name>.tsv` or an
@@ -115,6 +115,12 @@ model's TM-47, TM-55, TM-57 to TM-62):
   written only to a private regular file of the user with one link, under 64 MiB, opened non-blocking.
   `HOME` is one of the variables Claude Code does not take from project or local settings
   (https://code.claude.com/docs/en/settings-reference, "Variables Claude Code ignores in `env`")
+  On native Windows, which has neither directory descriptors nor `O_NOFOLLOW`, the log is
+  `<LocalAppData>\implement-from-spec\hook-timing\<name>.tsv`, written through the platform layer: a private
+  directory, the file created with the private descriptor or an existing one checked against the private policy on
+  its handle, and held shared for reading only while it is checked and written, so the cap is exact there. On
+  either host a failed append adds one line to `<name>.failures.tsv` beside the log (capped at 1 MiB), so the
+  records lost can be counted
 
 Why: the gate runs on every Write, Edit, Bash and Skill call of every session, so any code Python loads
 before the gate's own runs inside every hook call. In isolated mode "`sys.path` contains neither the
@@ -132,7 +138,7 @@ command inherits the session's environment, and a settings file's `env` block se
 variables for every session and its subprocesses", from any settings file including a trusted
 repository's `.claude/settings.json` (https://code.claude.com/docs/en/settings-reference, `env`), so a
 `PYTHONPATH`, `PYTHONHOME` or `PYTHONSTARTUP` value there would otherwise reach the scripts. The setup
-scripts find `depslib.py` by file path through one `_depslib` function and their other siblings
+scripts find `depslib.py` by file path through one `_load_source` function and their other siblings
 through `depslib.load_sibling`, adding nothing to `sys.path`.
 
 ## Setup state directory (decided 2026-10-16)
@@ -1616,3 +1622,605 @@ One third-party scanner, because each one needs its own map, hardening, version 
   review gives it (TM-74, TM-91). The scanners read only the assembly the review's synth gate produced,
   never a synthesis of their own (TM-38). A TypeScript app's packages belong to no ecosystem the audit
   reads, so its review stays incomplete rather than claiming its dependencies were checked
+
+## git in the gate: one table for both shells
+
+git decides what it runs from more than its command line: the repository's configuration (`core.fsmonitor`,
+`core.pager`, diff and textconv drivers, aliases), the repository a `cd` or `-C` leads it to, `GIT_*` and pager
+and editor variables, `git-<name>` programs on PATH, and options that name a program. The gate reads git in two
+places: the Bash analysis (`spec-approval-gate.py`, `git_opaque`), which also judges a native git command from
+PowerShell after approval, and the PowerShell read allowlist before approval (`ps_analysis.py`,
+`git_read_only`). Both read one table, `native.git` in `core/gate/ps_tables.json`: the built-in subcommands, the
+global options and variables that change nothing git obeys, the variables, options, one-letter options,
+subcommands and forms that start a program or reach another repository, the help options, and the real options
+excepted from the abbreviation rule. Two lists in two modules had drifted: the PowerShell allowlist accepted
+`git help` and `git blame --textconv`, while the Bash analysis already treated `--textconv` as opaque. Each module
+checks the table's shape when it loads it, and a missing or mistyped key raises, which in a gated session denies
+the call rather than reading an empty list as "nothing is opaque".
+
+- **Where the shells differ, the allowlist is stricter.** Before approval PowerShell runs only what its
+  allowlist lists, so it refuses every global option but `--no-pager` and `-P` (also a `-C` that stays in the
+  repository), `--output` and `-O` in any subcommand, and `branch`, `tag`, `remote` and `config` outside their
+  listing forms. The Bash analysis is a write gate before approval (the threat model's TM-120): it lets git
+  through unless the table makes it opaque or it writes, and it lets `-C`, `--git-dir`, `--work-tree` and a
+  `cd` lead git into the repository holding the working directory or an enrolled project repository, so a
+  reviewer whose working directory is outside the repository it reviews is not asked at every step. That
+  allowance applies to every caller, and that repository's own configuration runs, as it does for a plain
+  `git status` inside it. With the plugin the allowance covers only the repositories gated skills were started
+  in (`activated_repos` in the session state), not one a plan was merely written into: any repository's
+  planning folder can be written before approval, so counting those would let the model choose a repository
+  whose configuration git -C then runs. Skill mode has no activation, so there the repositories plans were
+  written in still count. Starting a skill through the Skill tool is an activation, in the repository holding
+  the working directory then, so a `cd` into another repository just before it adds that repository
+- **Abbreviations count as the option.** git's parse-options takes any unambiguous prefix of a long option, so
+  `--upload-p`, `--glob`, `--ed`, `--fil` and `--textc` are `--upload-pack`, `--global`, `--edit`, `--filters`
+  and `--textconv`. Both analyses compare a long option by prefix against the table's options; a real option of
+  a subcommand that only shares a prefix with a listed one (`grep --text`, `rev-list --filter`) is excepted per
+  subcommand in the table. git's diff option parser takes no abbreviation, so for `diff`, `log` and `show` the
+  gate is stricter than git: an abbreviation git would refuse is opaque. The prefix function is written once in
+  each module, over the shared table
+- **The subcommand list's source.** `known_subcommands` is the list `git --list-cmds=builtins` prints, plus
+  `submodule`, which git installs as a script in its own program directory. Any other subcommand may be an alias
+  from the configuration or a `git-<name>` program found on PATH, so it is opaque. The list is updated by hand
+  from a newer git; nothing compares it with the git installed. A subcommand a later git release adds is
+  therefore opaque until it is listed: denied in a project before approval and asking after it. That is
+  friction, and it fails closed
+- **PowerShell environment.** In PowerShell an assignment to `$env:GIT_*` (or `PAGER`, `EDITOR`, `VISUAL`,
+  `SSH_ASKPASS`) or an `env:` path given to a command that is not a read cmdlet sets a variable for every later
+  command of the same tool call, so every later git of that call is opaque, with the variable named; the walk
+  records the names as it goes. On Windows the Bash analysis reads `GIT_*` names in any letter case too, as
+  Windows does
+- **Which subcommands write is in the table too.** `work_tree_writers` lists the subcommands whose write target
+  is the whole work tree (checkout, reset, merge, stash, the merge helpers and the rest). `path_writers` lists
+  those that write a path the command names or a fixed one (bugreport, diagnose, bundle create, merge-file,
+  mailsplit, mailinfo, format-patch -o, clone, init, worktree, credential-store, fast-export and fast-import
+  marks, read-tree --index-output, apply --build-fake-ancestor, pack-objects, index-pack, repack, commit-graph and
+  multi-pack-index --object-dir, interpret-trailers --in-place), each entry saying which options and operands are
+  written, as a file, a directory or a prefix, and what a relative value is relative to: the directory git runs
+  in after `-C`, or the top of its work tree, where git changes before it reads some of these values. An option
+  with which the paths come from the input rather than the command (`apply --unsafe-paths`, `fast-import
+  --allow-unsafe-features` and `--relative-marks`, `checkout-index --prefix`) makes the command opaque. A
+  subcommand in neither list is read as writing only inside `.git`, so a writer the table misses is a gap, not a
+  denial; the lists are kept by hand, as the subcommand list is
+- **Guarded settings after approval.** A write that reaches every path under a directory asks when the directory
+  overlaps the user's or a project's Claude settings or hooks, as a direct write to them does. For most tree
+  writers what is on disk decides; `tar`, `bsdtar`, `unzip`, `patch`, `git apply` and `git am` create what their
+  input names, so a directory at or above a guarded one is enough. git's work-tree writers that write tracked
+  files back without naming them also ask when the index tracks a guarded path missing from disk. The gate reads
+  the index file itself (versions 2 to 4, SHA-1 and SHA-256, a linked worktree's through its `.git` file): running
+  git to list it would obey the repository's configuration, which the session can write. A split index, one over
+  64 MiB or one that does not parse counts as tracking a guarded path. The revision a checkout, merge or reset
+  moves to is not read, so one that adds settings the work tree and the index lack does not ask; the cost on the
+  other side is a question at every tree writer run at the top of a repository with settings
+- **A program's exceptions belong to its own binary.** From PowerShell, a program is matched to the command
+  rules by its identity, its name without directory, letter case and one suffix: an executable's, a batch
+  file's, a PowerShell script's, or one listed in Windows' default or the environment's `PATHEXT`
+  (`program_identity`). The rules name programs (`cdk deploy`), so `cdk.ps1 deploy`, which PowerShell runs as
+  the npm launcher, must meet them as `cdk`; before, it kept its suffix and matched no rule. Only one suffix is
+  dropped, the longest that matches, so `cdk.ps1.exe` is not `cdk`. The identity deliberately loosens matching,
+  so the exceptions that permit a program before approval are tied to the file instead: git's read commands and
+  `python3` running the plugin's own scripts are permitted only when the file found is that program's own binary
+  (`name.exe` or `name.com` on Windows, `name` elsewhere, `program_binary`), never a launcher, a batch file or
+  another file of that name first on PATH; a `git.ps1` launcher runs `node` with a script of its own whatever it
+  is called. An npm launcher is a PowerShell script, so its arguments arrive in `$args` as PowerShell binds a
+  script's arguments, not as the words a native program gets: a comma list reaches it as an array, a
+  parameter with an attached value (`-c:x`) as a script argument rather than one word, and the parameter binder
+  may consume `--`. What `node` then receives is not the text the gate read, so each of the three makes the call
+  opaque. Plain words and switches pass through as written and stay readable
+
+## Tree targets, uv and inline code in the gate
+
+A tree target is a write the shell analysis sees only as "somewhere under this directory": a formatter's
+directory, an archive's destination, `patch`, inline interpreter code's working directory. Three rules decide how
+far such a target reaches and which writes count as one.
+
+- **Above a project that is not approved, denied.** A tree target reaches every project below its directory, so
+  before a project's approval it is denied when its directory holds that project, as a write into the project is
+  (`gated`, with `explicit` false). A project enrolled by a gated skill's start but without a plan counts as not
+  approved. Once every project below is approved, the guarded-settings rules above decide. Only enrolled
+  projects count: in skill mode a project is enrolled when a plan is written in it, so a git work tree with no
+  plan yet is not seen from above, although a write inside it is still judged against it. Before any approval a
+  tree target above the user's Claude configuration directory asks rather than being denied: the user's settings
+  deny before approval only a path the command names, and the tree case goes to the question that applies after
+  approval
+- **uv writes where uv writes.** Counting `uv sync` as a write anywhere under the directory it ran in made it
+  ask at every run beside `.claude/settings.json` after approval, while a `uv sync` run from `ai-planning/` was
+  judged at `ai-planning/` and permitted before approval, although uv walks up to the project and writes its lock
+  and environment there. `uv_targets` follows uv's own discovery, as the uv
+  documentation describes it (projects, configuration and environment variables): the start directory is
+  `--project` (relative to `--directory`), `UV_PROJECT`, `--directory` or `UV_WORKING_DIR`, else the working
+  directory; every directory from there up that holds a `pyproject.toml` counts as a root, since a workspace's
+  lock and environment live at its top; each root's `pyproject.toml`, `uv.lock` and environment (`.venv`, or
+  `UV_PROJECT_ENVIRONMENT`) are the targets, with the cache where `--cache-dir` or `UV_CACHE_DIR` puts it. The
+  subcommand is the first word that is neither an option nor the value of one of uv's global options that take a
+  value (`uv_subcommand`), so `uv --project DIR sync` is `uv sync`, and uv's other names for it count as it does
+  (`uv v` and `uv virtualenv` are `uv venv`). `uv init` still writes anywhere under its directory. What a
+  build backend does during `uv sync` or `uv add` is the repository's code running, which no analysis of the
+  command line can follow
+- **uv run syncs before it runs.** `uv run` brings the project environment up to date first, so judging it only
+  by the command it runs missed the lock and environment it writes. It now counts as `uv sync` (`uv_targets`):
+  without `uv.lock` under `--frozen` or `--locked`, and with no project targets under `--no-sync` or
+  `--no-project`, their `UV_*` variables included when set to a value uv reads as true, or when no `pyproject.toml`
+  is found. Those options are read as uv reads them (`uv_flag`): `--no_workspace` is `--no-project`, the last of
+  `--frozen` and `--no-frozen` (or `--locked` and `--no-locked`) decides, and a `--no-sync=VALUE` form counts only
+  with a true value, although uv refuses that form and then runs nothing. Only uv's own words are read for this
+  (`uv_run_split` separates them from the command), so a `--no-sync` of the command uv runs is not taken for uv's.
+  Those targets belong to uv's own execution layer; the command `uv run`, `uv tool run` or `uvx` runs is a layer
+  of its own (`program_layers`), judged in the directory `--directory` names. `--script`, `--isolated` and
+  `--with` change what uv syncs but are not read, so they count as a full sync, which errs toward a denial or a
+  question. `uv venv` writes the environment it names, `.venv` by default
+- **uv's options are read from tables, and an unknown one is opaque.** Which of uv's options take a value decides
+  which word is the command `uv run` runs, the path `uv venv` or `uv init` writes, and whether the options after
+  it (`--no-sync`, `--directory`) are uv's. The gate keeps, from uv's command-line reference and the hidden options
+  of its command-line definition, the options that take a value and those that take none: uv's global options,
+  those of `uv run`, `uv tool run` and `uvx` (`uv_run_parts` finds where they begin), and those of `uv venv`,
+  `sync`, `lock`, `add`, `remove`, `init`, `version` and every `uv pip` subcommand, whose options and operands
+  mix (`UV_SUBCOMMAND_OPTIONS`, `UV_PIP_OPTIONS`). `uv_options` walks them as uv's parser does: `--name=VALUE`, a
+  value attached to a one-letter option (`-p3.12`), combined one-letter options (`-qp 3.12`), a lone `-` as an
+  operand. An option no table knows is not guessed at: the call is opaque (`uv_unknown_option`), denied in a
+  project before approval and asking after it, with the option and its subcommand in the reason. The cost is that
+  an option a newer uv adds asks until the tables list it; options of the command `uv run` runs are that
+  command's and are never read
+- **uv run's script from standard input or a URL.** `uv run -` reads a Python script from standard input and
+  `uv run URL` downloads one; with no command after uv's options, neither was judged. They now run as `python -`
+  and `python URL` (`uv_run_script`, `uv_run_split`): a script the command holds (a here-document or a here-string
+  fed to it) is that layer's inline code, and any other one (a file redirected in, a pipe, a download) counts as
+  creating the paths its input names, as inline code that is not among the command's words does: denied before
+  approval in a project, asking after it at or above a guarded directory. A script file `uv run FILE.py` names
+  is not read, as an interpreter's script file is not. `uv run -` now goes through the interpreter rule below,
+  as the `python -` layer it is; the uv layer keeps only `uv run URL`
+- **An interpreter's program from standard input.** `python3 - < x.py`, `cat x.js | node` or `php -a` runs a
+  program that is not among the command's words, so the inline-code scan never sees it. Such a command counts
+  as creating the paths its input names, as `uv run -` and `tar -x` do (`interpreter_stdin`, fed by the
+  analysis's own record of the segment's redirections and here-documents): denied before approval in a project,
+  asking after it at or above a guarded directory, quiet below one. Which word is the program depends on which
+  options take a value, so each interpreter family has a table of its documented options
+  (`STDIN_PROGRAM_OPTIONS`): the ones taking the next word, the one-letter ones taking only the rest of their
+  word, flags, those after which no program is read (inline code, a module, a file option, a syntax check,
+  help, version) and those that read one interactively (`node -i`, `php -a`). The program is read from standard
+  input when it is `-`, `/dev/stdin` or `/dev/fd/N`, or when no word names one; in that last case it counts only
+  when input is visibly fed (a `<` or a pipe) or the interpreter has no words at all. That last case fails
+  closed: a bare `python3` asks after approval at the top of a project, because under a PowerShell pipeline the
+  gate cannot see the feed (PowerShell's pipeline is not part of the native command line the Bash analysis
+  reads). A word after an option the table does not know may be that option's value, so it counts only when
+  input is fed. A here-document or here-string the command holds is read as inline code, as before, unless a `<`
+  after it replaces it with a file. The cost is a question for an interactive interpreter started at the top
+  of a project and for programs that write nothing; the gap is a PowerShell pipeline into an interpreter given
+  options but no program word, which is not seen
+- **uv's output writers.** `uv export -o` and `uv pip compile -o` write a file, `uv build` a directory, `uv format`
+  the project's sources and `uv pip install`, `sync` and `uninstall` the `--target` or `--prefix` directory;
+  before, none of them counted as a write, so before approval `uv build` in a project ran. They are now targets
+  (`uv_output_targets`): the `-o` file, relative to `--directory` (or `UV_WORKING_DIR`); `uv build`'s
+  `-o`/`--out-dir`, else `dist/` in its source directory or beside a source distribution it is given, plus
+  `dist/` in every project root above when `--package`, `--all` or `--all-packages` builds workspace members;
+  `uv format` as a tree target at its starting directory and every project root above it, and each path word
+  after `--` (those are Ruff's), not under `--check` or `--diff`; the install directory, not under `--dry-run`,
+  as a tree target whose paths the packages name (`uv_installs_into_directory`), so after approval it asks at or
+  above a guarded directory even when nothing is there yet. `uv build` and `uv format` joined the option tables,
+  so an option they do not know makes the command opaque, as for the other uv subcommands; `uv export` has no
+  table, and only its `-o` and `--output-file` are read. Read from uv's command-line reference
+- **Each interpreter by its own options.** Reading `-c` or `-e` for every interpreter missed `node -p`,
+  `node --eval`, `php -r` and `deno eval`. `INLINE_CODE_OPTIONS` names each family's options (`interpreter_kind` maps `python3.12`, `pypy3`, `nodejs` and
+  `php8.3` to theirs), and the write scan gained PHP's, Perl's, Ruby's, Deno's and Bun's file and process calls.
+  The scan reads the code's text, string literals included, so it can over-match: a write word inside a string
+  counts, which fails toward asking. An `open()` mode is matched only as an argument after the first, so
+  `open('a')`, a file named `a` opened for reading, is no longer a writer
+- **Inline code writes unless its text shows it reads.** The earlier rule took inline code as writing only when a
+  pattern of known write calls matched, so code reaching a write through `getattr`, `exec` or `importlib`, or an
+  `open()` with a computed mode, read as harmless. `inline_may_write` turns it round: the code is a writer unless
+  no write pattern matches, nothing decides code at run time, and every `open()` is a read (a path alone, or a
+  literal read mode, encoding, errors or newline); a call the scan cannot split counts as a writer. Code that may
+  write is then split by where it writes (`inline_computes_paths`): when every write spells its path as a literal,
+  those paths are targets of their own and the working directory is judged by what is on disk, as for other tree
+  writers; when it runs commands, decides at run time, writes a computed path or is not among the command's words
+  (a here-document), it counts as creating the paths its input names, as `tar -x` does, so after approval its
+  working directory asks at or above a project's `.claude/` or the user's configuration directory even when no
+  settings are there yet. The cost is a question for some read-only code the scan cannot prove read-only
+
+## MCP tools, AWS cmdlet parameters and linked `.claude/` folders in the gate (decided 2026-12-08)
+
+- **MCP tools ask before approval, and only then.** An MCP tool's arguments follow its server's own schema, so the
+  gate cannot tell whether a call reads or writes a project file or a deployment. The dispatcher routes every
+  `mcp__` tool to `guard-mcp` in a gated session, which asks, naming the tool, while the working directory's or any
+  enrolled project's plan is not approved, and decides nothing after approval. Asking rather than denying is the
+  maintainer's decision: many MCP tools only read, and the user sees the call before it runs. An ungated session
+  selects no check, so an MCP call there costs nothing; a gated one costs the gate's run (TM-129)
+- **AWS cmdlets bind as PowerShell binds them.** Each read-only cmdlet and `Copy-S3Object` has a parameter table
+  in `core/gate/ps_tables.json` (aliases, positions, switches, from the AWS Tools for PowerShell V5 reference), so a
+  positional local destination is read as one, both readings kept where parameter sets share a position, and a
+  parameter the table does not hold is opaque. The cmdlets that change AWS resources have no table: they ask
+  before and after approval anyway and write no local file, so a table would add no decision
+- **Credential, profile, endpoint and client-configuration parameters are opaque on every AWS cmdlet.** A
+  profile's `credential_process` runs a program, and an endpoint or a credential chooses where the call goes, so
+  `-ProfileName`, `-ProfileLocation`, `-Credential`, `-NetworkCredential`, `-AccessKey`, `-SecretKey`,
+  `-SessionToken`, `-EndpointUrl` and `-ClientConfig`, with their aliases and prefixes, are denied before approval
+  and asked after it; `-Region` is the one AWS common parameter admitted. Not covered: an AWS configuration file
+  written outside the project and then used through the default profile
+- **Guarded names are judged as named, below each anchor.** A project's `.claude/` or the user's Claude folder
+  may itself be a link or junction to a folder elsewhere, where the resolved path has lost the guarded name. The
+  gate also judges the path as named below each enrolled repository and the user's folder, nothing after the
+  anchor resolved (`anchored_names`), and counts the linked folder as a link on the way (`through_link`), so its
+  settings and hooks are guarded by either name. On Windows a realpath that is a UNC or device path is refused as
+  that spelling given directly is, which also catches a mapped network drive (friction that fails closed)
+
+## Platform layer and the subprocess inventory
+
+`core/platform/` holds every operation whose implementation differs between POSIX hosts and native Windows:
+host detection, locations, locking, private files and directories, ownership, opening a path below a root,
+process control, child environments and command resolution. Each concern is one public module over a
+`_posix_*` and a `_windows_*` implementation, chosen once per process from `sys.platform`, never from an
+environment variable; every ctypes binding is in `_win32.py`, and the Windows rules that need no system call
+(path admission, access-control decisions on parsed descriptors, batch-argument checks, the minimal
+environment) are pure modules tested on every host. The development repository's component check keeps
+`fcntl`, `msvcrt`, `resource`, `ctypes`, `os.getuid`, `os.geteuid`, `os.killpg`, `os.setsid` and `os.symlink`
+inside the package; the modules that used them before the layer existed are on a shrinking allowlist there.
+
+Why one layer: the same few constructs (advisory locks, owner-only modes, uid checks, descriptor walks with
+`O_NOFOLLOW`, process-group kills, symbolic links) were repeated across the gate, review isolation, the
+snapshot, the external reviewer, the dependency audit and the IaC scan. On Windows several of them fail at
+import (`fcntl`, `resource`), several fail when called (`os.getuid`, `os.killpg`, `dir_fd`), and some run
+without error and do something weaker: Python's `os.chmod` on Windows sets only the read-only flag ("All
+other bits are ignored", docs.python.org/3/library/os.html, read 2026-12-02), so owner-only state would be
+readable and writable by other local users. One layer gives one place to review and test each security
+property per host.
+
+The rules the Windows implementations hold:
+- **Paths** are admitted before any open: absolute with a drive letter; UNC paths, device and extended
+  namespaces given as input, alternate data streams, reserved device names, components ending in a dot or a
+  space and components that may be 8.3 short names are refused (learn.microsoft.com/en-us/windows/win32/
+  fileio/naming-a-file, read 2026-12-02). Every Win32 call gets the `\\?\` form, so long paths need no
+  machine setting
+- **Opening** works on handles: every directory from the drive root is opened without following reparse
+  points and with a share mode that excludes delete, held until the operation completes; any reparse point,
+  a directory with per-directory case sensitivity, or a final path that differs from the one asked for
+  refuses. The file is validated on its handle (type, link count, owner and DACL, final path) before any
+  write, created only with `CREATE_NEW`, and read or written through a file object built on that handle
+- **Private state** is owned by the current user's SID, with a protected DACL whose allow entries all name
+  that SID; the descriptor is supplied at creation. SYSTEM and Administrators get no entry (an administrator
+  can still take ownership through privilege, as root can on POSIX). The directory holding a private object
+  must not let another SID delete or replace its entries. **Trusted resources** (tool binaries) are owned by
+  the user, SYSTEM, Administrators or TrustedInstaller and writable by no other SID, and so is the directory
+  holding one. The directories above that one are walked too, nearest first, up to the volume root or to the
+  first known folder met (Program Files, Program Files (x86), System32 and the user's profile folder, as
+  `SHGetKnownFolderPath` names them, no environment variable read), which is itself checked: each must be owned
+  by one of those principals and give no other SID the right to delete it, delete its children, change its DACL
+  or take ownership, since any of those lets another account move a directory on the way down out of the way and
+  put another under its name. A reparse point on the way (the tool itself, or a directory the walk reaches) is
+  first judged by its own descriptor, read without following it, which must meet the trusted-resource policy (a
+  link or junction the user owns passes); the object it leads to is then judged as before, so a junction another
+  account can change does not redirect the check (2026-12-08, external review of the layer). On POSIX the same walk goes to `/`: a directory above must belong to the user or
+  root and be writable by no other user, unless it has the sticky bit or is a directory of macOS's admin group.
+  On Windows each directory's answer is kept for the life of the process (a failed read is not kept), because the
+  check runs at every tool resolution for two paths and each directory costs a handle and a security query; a
+  change after the first answer is not seen again by that process. The tool is still checked by path and started
+  by path afterwards, so the check does not bind the start. Null DACLs and entries that cannot be classified are
+  refused; generic rights are mapped to file rights before comparison
+- **Read-only trees and copies that must not run**: a tree a scanner reads (the IaC scan's copy) gets a
+  protected DACL with one allow entry for the user, read for files and read and traverse for directories,
+  set through handles opened without following reparse points; a link or junction in it refuses the tree
+  before anything changes, and a hard-linked file when it is reached; it gets the private descriptor back
+  before it is removed. Mode bits do not restrict execution on Windows, so a copied repository file a tool must read but never start (the Terraform
+  scratch copy) carries a deny entry for `FILE_EXECUTE` alone for the user, ahead of its allow entry; denying
+  the generic execute right would also deny the read-control and synchronize rights reading needs. The POSIX
+  forms are mode 0400 and 0500 and the 0600 every private file already has; the POSIX read-only tree is read
+  with `lstat` first, so a symbolic link or a hard-linked file refuses it before anything changes, and the modes
+  are then changed through descriptors opened without following a link, never `chmod` by path. Both protect against a tool's
+  mistakes, not against the user: an owner can always restore its own rights
+- **Locks** are `msvcrt.locking` on one byte of a permanent lock file created once with the private
+  descriptor, in non-blocking mode inside the layer's own wait loop, because the blocking mode gives up after
+  ten one-second retries (docs.python.org/3/library/msvcrt.html, read 2026-12-02). Only contention is retried:
+  the Win32 lock and sharing violations, or the C runtime's `EACCES` and `EDEADLOCK`; any other error is raised at
+  once, also when the caller gives no timeout, so a lock that can never be taken fails closed instead of spinning
+  until the hook's time limit. The C runtime reports an access-denied error as `EACCES` too, so that one is still
+  waited on. Every wait is bounded on Windows: a caller that gives no timeout (the review snapshot's locks) waits
+  at most 30 seconds there, far longer than any holder in the plugin keeps a lock and short enough that an
+  access-denied error that never clears ends as a readable `LockTimeout` naming the lock file, which for a bare
+  `EACCES` also says it may be a denied access; on POSIX such a caller still blocks in `flock` until the holder
+  releases. A replace is not documented as atomic on Windows, so readers rely on the lock and on strict
+  validation of what they read. The gate's and the reviewer isolation's session-state locks give the layer a
+  timeout of 5 seconds on every host: a transaction holds the lock for the hook's own judgement only, a few
+  milliseconds, so the parallel calls of one turn wait for each other well within it, and a holder that stopped
+  or hung while holding it makes later calls fail instead of hanging until Claude Code's hook time limit. Past the
+  wait the gate denies the call before and after approval alike, because approval cannot be read without the
+  lock; it records no approval reply and starts no gated skill. The isolation hook denies a registered reviewer's
+  call. An access-denied error read as contention therefore also ends in a denial after 5 seconds
+- **Children** run in a Job object with kill-on-close and no breakaway: created suspended, assigned, then
+  resumed, so no descendant starts outside the job; a failed assignment ends the child. Time and output
+  limits terminate the job, and so does the end of the plugin process. CPU, memory and process-count limits
+  are job limits; there is no file-size limit in a job, so output is bounded by size checks and bounded reads.
+  `TerminateJobObject` only starts the end of the processes, which hold their files open until they have ended,
+  and Windows cannot delete an open file: so after every run the job is terminated and the run waits, at most five
+  seconds, until the job reports no active process (`Job.active_processes`, `QueryInformationJobObject`).
+  `TerminateJobObject`'s result is checked; when it fails, each process the job lists
+  (`JobObjectBasicProcessIdList`, at most 1,024 identifiers) is ended before the same wait, through
+  `Job.terminate_member`: the process is opened once, `IsProcessInJob` confirms on that handle that it is still the
+  job's, and the same handle is terminated, because a listed identifier can have been reused by an unrelated
+  process once the listed one ended, and an open handle keeps the identifier from being reused in between. The child is then reaped within what is left of the five seconds (at least 0.1 s), and a child whose
+  assignment or resume failed is ended and waited for at most five seconds too, so no wait of a run is unbounded.
+  What could not be ended or checked (a failed terminate, a process that refused to end, a job still not empty, a
+  failed query, a child not reaped) is returned as `Outcome.leftover`, a readable sentence, None when the job
+  emptied and always None on POSIX; when the run ends with an exception instead (an interrupt, a failed size check,
+  a failed assignment), the leftover is attached to it as its `leftover` attribute and a note, its type unchanged
+  (`attach_leftover`), and a failed termination or wait of a child that was never assigned is reported with the
+  error; the job handle closes on every path afterwards, so kill-on-close ends what is
+  left. Every caller reports `Outcome.leftover` as a warning worded once by `process.leftover_warning`: on
+  standard error as it happens, a `Warning:` line after a text report's status line, a `warnings` list in a JSON
+  report, and a line of the SessionStart notice; no status, gate result or exit code changes (TM-123). The private
+  run directory's removal is retried, and run
+  directories older than a day are swept before a new one is made; a directory that still cannot be removed is
+  left without a record. Residual: creation and assignment are two steps, so a plugin process killed between
+  them leaves the suspended child outside the job, which kill-on-close cannot reach; it runs no code of its own
+  but holds its output files and a process slot. Creating the child inside the job needs
+  `PROC_THREAD_ATTRIBUTE_JOB_LIST`, which `subprocess.Popen` cannot pass (it takes only `handle_list`), so it
+  would mean a CreateProcessW binding of the layer's own; the window is narrowed instead, Popen and the
+  assignment sharing one try block
+- **POSIX children** run in a new session, so each is the leader of its own process group, which is killed at
+  a time or output limit and again once the child has ended, so what it left running dies with it. With
+  `os.waitid` the kill comes before the reap, while the child's id still reserves the group. Without it (the
+  Python 3.9 macOS ships) the child is reaped first and the group killed right after: POSIX hands out no process
+  id while a group of that id exists, and no process outside the child's session can join the group, so the kill
+  reaches only what the child left; once the group is empty it finds nothing, unless in that instant the id went
+  to a new group leader, which needs the whole id range used up at once. What ends is the process group, not the
+  tree: a descendant that calls `setsid()` or `setpgid()`, as a daemonizing tool does, leaves the group and is not
+  ended, and POSIX has no portable containment that survives a session change (a residual)
+- **Batch wrappers** (`.cmd`, `.bat`) run through `cmd.exe` whatever the caller asks, so they are started
+  only from a trusted absolute path, with arguments free of `%`, `!`, `^`, `&`, `|`, `<`, `>`, `"` and
+  control characters; a vendor's real executable or module entry point is preferred where one exists
+- **PATH** is read by the layer in one place, `commands.path_entries` and `commands.path_entry`, with the same
+  rule on every host: each entry stripped of surrounding white space and of one pair of surrounding double quotes (Windows
+  accepts a quoted entry, and `cmd.exe` searches it unquoted), empty entries dropped, and for a search of tools
+  the entries that are not absolute skipped and returned, so a caller can name the narrowed PATH in its error.
+  `commands.resolve`, `commands.first_match`, `host.find_on_path` and `host.pwsh_on_path` read every entry this
+  way, and so does every tool lookup of the scripts: the snapshot's and the dependency audit's git, the external
+  review, the Terraform runner, the IaC scan's launchers, the session notice's `claude` and setup's tool search on
+  Windows. Two callers keep a rule of their own on top of the same unquoting: the dependency audit's build-tool
+  PATH (`commands.path_entry` per entry) keeps an empty or relative entry and makes it absolute against the
+  audit's directory, as a shell there reads it, so the build tool finds what a shell would; and the gate's model of
+  PowerShell's command search (`path_entries(..., absolute=False)`) joins a relative entry to the current
+  location, as PowerShell does, but only after the quotes are removed, so a quoted absolute entry is searched where
+  it points. A tool search under the Windows rules (`sep` ";", `absolute=True`) splits PATH outside double quotes
+  only, as `cmd.exe` does, so `"C:\Tools;SDK";C:\bin` is two entries and an entry whose quote never closes is
+  malformed and never searched; PowerShell's reading and POSIX keep the plain split. A tool name holding `:` on
+  Windows (a drive-relative name such as `D:git.exe`, or a stream) is refused by `commands.resolve` and
+  `host.find_on_path` rather than searched. Setup's check that the directory of the `python3` link is on PATH
+  reads it through `path_entries(..., absolute=True)` too, so the directory it counts as on PATH is the one the
+  other searches reach, and a `python3` earlier on PATH is looked for under every name the plugin's own search
+  tries (`python3` with each of `.exe`, `.com`, `.cmd`, `.bat`, and bare) through `commands.first_match`; when the
+  platform layer does not load, the check refuses and nothing is linked
+- **Child environments** are built from nothing and always carry `SystemRoot`, which Python's subprocess
+  documentation requires on Windows (docs.python.org/3/library/subprocess.html, read 2026-12-02), and on Windows
+  `NoDefaultCurrentDirectoryInExePath`, so a `.cmd` or `.bat` wrapper that starts a helper by bare name does not
+  have `cmd.exe` search the working directory, often the repository, before PATH. The builder reads its tool
+  directories once and refuses a NUL in a directory, the PATH separator inside a tool directory (joined into PATH
+  it would read as two entries) and two extra names that are the same variable without case on Windows, and
+  checks the finished environment as a whole
+- **Standard input** is the null device unless `process.run` gets `stdin_path`: a caller's existing private
+  file, opened read-only (POSIX `O_NOFOLLOW` and a regular-file check on the descriptor, so a link or a FIFO is
+  refused; Windows the handle walk with the private policy), as a caller's log given as `stdout_path` is opened
+  through the handle walk too. `process.batch_command` and `host.system_directory` are the public forms of the
+  batch launch rule and of `GetSystemDirectoryW`, for a caller that must show or check a command line
+- **Renames** on Windows lay the `FILE_RENAME_INFO` buffer out from the structure's own `FileName` field, never
+  from an x64 offset, which overran the buffer on 32-bit Python; a failed delete marking or `os.fdopen` closes
+  the handle or descriptor it holds and keeps the validation error
+
+The plugin's own roots on POSIX (the state root under `~/.local/state`, its cache and temporary directories,
+the external reviewer's records): releases before the layer made the state root as a parent of their 0700
+directories with `os.makedirs`, which gives the directories it creates on the way the umask's default mode,
+0755 under the usual 022 ("The mode argument no longer affects the file permission bits of newly created
+intermediate-level directories", docs.python.org/3/library/os.html, os.makedirs, read 2026-12-02), and checked
+only those inner directories. The layer's private rule refuses a directory others can read, so such a root
+would stop every child process the layer starts. It is narrowed to 0700 instead, through a descriptor opened
+without following a link, when it is the user's own and no one else can write it: others could only have
+listed its names, and the entries below it carry their own checks. A root others can write stays refused,
+because they could have put entries in it, and a directory Claude Code chooses (`CLAUDE_PLUGIN_DATA`) is never
+changed. Windows refuses any root that is not private: no earlier release wrote one there.
+
+What the layer does not do: a hook validates a path, but it cannot bind a later shell command to the object
+it validated, and owner-only protection does not isolate the plugin from other processes running as the
+same user.
+
+### Source-only loading
+
+- **Source-only loading for every module of the plugin.** The hooks' dispatcher checks and `ifs_paths.py` were the
+  first ("No bytecode cache", under the gate interpreter); every other loader of the plugin's own modules now
+  follows the same rule: setup's `_load_source` bootstrap, one identical copy per entry script (doctor, installer,
+  install ask hook, session notice) and `depslib.load_sibling`, `bootstrap.py`'s loaders, the plan digest's loader
+  of `ifs_paths.py`, the platform
+  layer's finder, and each script under `core/scripts/` that loads another of the plugin's modules by path. Each is
+  a `SourceFileLoader` whose `get_code` compiles the source, in one shape copied into each file (the tests check
+  that the copies are identical), because a loader cannot import a shared helper without first loading it the
+  standard way. Setting `sys.dont_write_bytecode`, which the scripts did before, stops the write but not the read:
+  the import system still runs a `.pyc` in `__pycache__`, and an unchecked-hash `.pyc` runs without being compared
+  with its source, so anyone who could write beside the plugin's files could replace a module without changing its
+  source. Now no `.pyc` stands in for the plugin's code and none is written into its tree. In setup's loaders a
+  module whose code fails is removed from `sys.modules` again, so a later call does not reuse it half-run. The cost
+  is the compile time of each module at every load
+
+### CRLF and text encodings
+
+A Windows checkout with git's `core.autocrlf` turns LF into CRLF in text files, so the code that compares bytes
+says exactly what a line end may change:
+
+- The plan an approval binds is hashed after every CRLF pair is replaced by LF, and nothing else is changed: a lone
+  CR, a byte-order mark, trailing whitespace and the final newline all count as content (`plan_sha256` in
+  `core/gate/draft_digest.py`). The gate binds and verifies every approval with that one function, so a plan
+  converted by a checkout binds as the same plan
+- A specification draft's digest covers its files' exact bytes, never normalised: a draft whose line ends change
+  after its digest was recorded no longer matches that digest
+- Java properties files (the Maven and Gradle wrapper properties) are read with `\n`, `\r\n` and `\r` each ending
+  a line, as `java.util.Properties` reads them (`core/scripts/dependency-audit.py`), so a wrapper file checked out
+  with CRLF names the same distribution URL
+- Scripts that start with a `#!` line are kept LF by the plugin's own `core/.gitattributes` and
+  `skills/.gitattributes`, which ship: with CRLF, bash stops at `set -euo pipefail` (`set: pipefail: invalid option
+  name`), and a script started by its `#!` line fails before it runs (`env: bash\r: No such file or
+  directory`). The rule covers the external-review wrapper `core/scripts/bedrock-gpt`, setup's `bootstrap.sh`, and
+  the Python entry points, which python3 itself reads either way but which would fail if started by their `#!`
+  line. On native Windows neither bash script is on the default path: the external review calls the Responses API
+  from Python instead of the wrapper, and setup runs `bootstrap.py`. The rule matters for a CRLF checkout used from
+  WSL2, Linux or macOS
+- The same files keep the plan and specification templates, the CloudFormation Guard rules and the IaC scan's
+  check map LF. None of these depends on it for correctness: plans are bound through the digest above, Guard
+  reports the same results for either line end, and the rules' and map's digests are report labels that are never
+  compared. LF keeps those labels the same on every host
+
+The development repository's root `.gitattributes`, which turns conversion off for the test inputs and fixtures
+the tests compare byte for byte, does not ship. A checkout of the released plugin follows the user's own git
+settings for every file the two shipped attribute files do not name. The repository's component check fails when a
+shipped file that starts with `#!` holds a CR byte or has no `text eol=lf` rule, and when a rule in a shipped
+attribute file matches no file. git applies these rules only when it writes a working tree: a copy of the plugin
+made without git keeps whatever line ends its source had.
+
+### Subprocess inventory
+
+Every place the plugin starts a process or splits or quotes a command line, with its executable, where its
+arguments come from and its working directory. Each process start moves to `core/platform/process.run` (or,
+for short captured commands such as `git`, to the layer with an executable resolved by
+`core/platform/commands.resolve`) as its module moves onto the layer; a configured command becomes a JSON
+argument array instead of a string split with `shlex`, on every host.
+On Windows `process.run` starts a `.cmd` or `.bat` launcher as `<system directory>\cmd.exe /d /s /c "<command
+line>"`, never by handing the batch file to CreateProcess, which looks cmd.exe up through the calling process's own
+ComSpec or SystemRoot and fails with ERROR_DIRECTORY when it has neither.
+
+Process starts:
+- `core/platform/process.run` itself, on Windows (`_windows_process.run`): the child is created suspended, assigned
+  to a Job object and resumed; after it, on every path, the job is terminated and `Job.active_processes`
+  (`QueryInformationJobObject`, the job's active-process count) is polled for at most five seconds before the
+  job handle closes, so the outputs are closed before `process.py` removes their directory; after a failed
+  `TerminateJobObject` each listed process is ended through `Job.terminate_member` once `IsProcessInJob` confirms
+  it on the handle that is terminated, the child is reaped with a bounded wait, and
+  what could not be ended or checked is returned in `Outcome.leftover`, which each caller reports as a warning
+  (`process.leftover_warning`); kill-on-close
+  ends what is left. The output directory's
+  removal is retried, and stale `run-` directories under the temporary root are swept before a new one is made
+- `core/scripts/iac-scan.py` `run_child`, on `core/platform/process.run`: Checkov and cfn-guard, the launcher
+  found on PATH and the tools' install directories outside the repository and writable by no one else (on
+  Windows with the suffixes `.exe`, `.com`, `.cmd`, `.bat`, a batch launcher only with arguments the batch rule
+  accepts); fixed flags and the scan's own paths; cwd a private run directory; environment built from nothing
+  (`childenv.build` on Windows); time, output and memory limits (on POSIX the output limit is also the child's
+  RLIMIT_FSIZE and memory its RLIMIT_DATA; on Windows the job's commit limits, and output bounded by size checks);
+  the whole tree ended at a limit and after the run. The tree it scans is read-only for it
+  (`secure_fs.make_read_only_tree`)
+- `core/scripts/dependency-audit.py` `run_build_tool`, on `core/platform/process.run`: the build tool at an
+  absolute path outside the repository: Maven's or Gradle's launcher (on Windows `mvn.cmd` and `gradle.bat`,
+  batch files run only with arguments the batch rule accepts), or on Windows, for a project with a Gradle wrapper,
+  `java` (JAVA_HOME's, else PATH's, resolved by `commands.resolve`) with the wrapper jar on the class path and
+  `org.gradle.wrapper.GradleWrapperMain`, so no batch file runs; a launcher a wrapper cached (Maven's distribution,
+  Gradle's `bin/gradle` or `bin\gradle.bat`) only when `commands.trust_problem` passes; fixed arguments; cwd the
+  project; the caller's environment with repository PATH entries removed, and on Windows `JAVA_HOME` set for every
+  Gradle run to the trusted `java`'s JDK home (`gradle_environ`), since `gradle.bat` without it starts a bare
+  `java.exe` that `cmd.exe` looks for in the project first; time and output limits (standard error to a private sibling
+  of the log, appended to it afterwards), the whole tree ended. The file-size limit is off
+  (`file_size_limit=False`): Maven and Gradle write archives larger than the output limit into their local
+  repositories, so on every host the outputs are bounded by the size checks and bounded reads, as on Windows; the
+  two streams together past the limit are the output limit
+- `core/scripts/dependency-audit.py` `BlobReader`: `git cat-file --batch` with pipes (an interactive protocol,
+  so not `process.run`); `git` looked up on PATH by exec on POSIX, on Windows resolved by `commands.resolve`
+  over the absolute PATH entries (`commands.path_entries`, the skipped ones named in the error) outside the
+  repository and the working directory, which CreateProcess would search first, and refused when it is a batch
+  file (`git.cmd`, `git.bat`), which `cmd.exe` would run and whose command line it would parse again; fixed
+  arguments and the repository root (`-C`); git's environment with configuration variables dropped
+- `core/scripts/review-snapshot.py` `git`: `git` from PATH on POSIX; on Windows an absolute path from
+  `core/platform/commands.resolve` over PATH's entries, outside the repository and the working directory (which
+  CreateProcess would search first), trusted (`ownership`); fixed subcommands, the repository root (`-C`)
+- `core/scripts/spec-layout.py` `run_git` and `core/scripts/spec-trace.py` `git`: `git` from PATH on POSIX; on
+  Windows the git `review-snapshot.py` resolves (spec-trace's `git_program`, which spec-layout uses too), and no
+  git run when none resolves; fixed subcommands; cwd the repository
+- `core/scripts/spec-external-review.py` `git` (the repository root with `-C`; on Windows the git
+  `review-snapshot.py` resolves) and `run_reviewer`: the AWS CLI, the bundled `bedrock-gpt` wrapper, or the
+  configured reviewer command, resolved through PATH when it is a bare name; the prompt on standard input; the
+  reviewer's environment built by `child_env`. On Windows every reviewer runs through `core/platform/process.run`
+  (`run_tool`), whose Job object ends the whole tree at the time limit, a teardown leftover printed as a warning:
+  the AWS CLI resolved by `commands.resolve` (its request is a file, so no standard input), and the configured
+  command (`run_command_reviewer`), its bare name found on PATH with the fixed executable and batch suffixes, never
+  in the working directory, its prompt a private file given as `stdin_path` and its answer and errors two private
+  files, never pipes, a `.cmd` or `.bat` program run only with arguments the batch rule accepts (`commands.argv`)
+  and through `cmd.exe /d /s /c` from the system directory; a refused argument is named by its position, never its
+  value; `bedrock-gpt` with an API key starts no process there (the
+  bash wrapper needs bash, curl and jq): the same Responses API request is sent with `urllib` and its JSON
+  parsed in Python, the key only in the request header, redirects refused, trust from the Windows certificate
+  stores only
+- `core/scripts/tf-scratch.py` `git`, `run_tool`: `git` (fixed subcommands, the repository root with `-C`, the
+  caller's environment without `GIT_*` variables), Terraform (an allowlist of subcommands: `providers`, `get`,
+  `init -backend=false`, `validate`, `providers schema -json`, `fmt -check`) and TFLint, each resolved by
+  `core/platform/commands.resolve` outside the repository and the working directory; cwd the run's private
+  directory, `-chdir` the scratch copy (the repository only for `fmt -check`); environment built from nothing
+  (`core/platform/childenv`); run through `core/platform/process.run` with time and output limits (for Terraform
+  and TFLint without the file-size limit: `init` and `tflint --init` write provider and plugin binaries larger
+  than the output limit); the copy's files are created not executable (`create_private_file(deny_execute=True)`)
+- `core/scripts/review-prepare.py` `run_plugin_script`: this interpreter with `-I` and one of the plugin's
+  own scripts; arguments from the review manifest
+- `core/deps/depslib.py` `System.run`: probes and installers from `core/deps/dependencies.json` (on Windows
+  also `winget`, `msiexec.exe` with `/qn /norestart`, and `powershell.exe -File` on a bundled probe or a shown,
+  hashed vendor script), tool paths resolved first; cwd and environment as the caller passes them; an absolute
+  `argv[0]` passes `commands.trust_problem` (the project and the starting working directory excluded) on every
+  host before it runs. POSIX keeps `subprocess.run`; on Windows a bare name is resolved by `commands.resolve` over
+  the absolute entries of the PATH the child gets (so a tool one step installs is found by the next), never the
+  step's or the starting working directory,
+  `commands.argv` (a `.cmd` or `.bat` wrapper only with arguments the batch rule accepts) and `process.run`,
+  whose time limit ends the whole tree
+- `skills/setup/scripts/bootstrap.py`: the doctor with this interpreter and `-I`, by `os.execv` on POSIX; on
+  Windows, where `os.execv` does not replace the process, `doctor.py` is loaded by path and run in-process, so no
+  child starts
+- `core/platform/host.py` `probe_version`: the `python3` the PATH finds (the working directory never
+  searched), `-I -c` with a fixed version print, a ten-second limit
+- `core/deps/session-notice.py` `claude_version` and `windows_facts`, native Windows only: `claude --version`
+  through `core/platform` (`commands.resolve` over PATH's absolute entries, outside the working directory and
+  the project; `childenv.build`; `process.run` with a five-second limit, cwd the plugin's temporary root), and
+  `host.detect(probe_python=True)` for the `python3` probe above
+- `core/gate/ps_analysis.py` `parse`, called by the approval gate for a PowerShell tool call only, once per call:
+  the engine the PowerShell tool runs, at its fixed install location (`core/platform` `host.tool_powershell`:
+  PowerShell 7 when installed, else Windows PowerShell 5.1; never taken from PATH, which is read only to
+  require that the `pwsh.exe` it finds first is that engine, or that there is none with 5.1), accepted only when
+  `ownership.trusted_file` accepts it (an untrusted PowerShell 7 is refused, never replaced by 5.1), and its tree
+  only when it reports that engine's edition; fixed flags
+  (`-NoProfile -NonInteractive -NoLogo -ExecutionPolicy Bypass -File`) and the plugin's own
+  `core/gate/ps-ast.ps1`; the command on standard input as data, never on the command line, so it is parsed and
+  never evaluated; cwd the gate's own directory; environment built from nothing (`childenv.build`); a time
+  limit, a command and an output size limit. `subprocess.run` rather than `process.run`, which closes standard
+  input; the helper starts no children
+- `core/gate/ps_analysis.py` `Context.read_script` (by default `read_launcher`), for a PowerShell tool call that
+  names a program the gate's PowerShell search finds on PATH as a `.ps1`: no process starts; the gate opens that
+  file, which has already passed the trust check, and reads at most 8 KiB of UTF-8 to compare it with npm's
+  launcher templates (`npm_launcher`). A launcher that matches exactly is judged as the trusted `node` running its
+  target; the target script is not trust-checked, and the file is read when the hook runs and started by
+  PowerShell afterwards, so a change in between is not seen. Any other script stays opaque
+- `core/gate/spec-approval-gate.py` `revision_entries`, after approval only, for a git command that may move the
+  work tree of a project without `.claude/` to another revision (`revision_brings_claude`, TM-06): `git` resolved
+  by `core/platform/commands.resolve` over PATH's absolute entries, never the work tree; fixed arguments
+  (`-c core.fsmonitor=false ls-tree -z --name-only --full-tree REV -- [DIR/]`), a revision name that looks like an
+  option or holds NUL never passed; cwd the top of the work tree; environment built from nothing
+  (`childenv.build`), so no `GIT_DIR` or `GIT_CONFIG_*` of the session redirects it; `process.run` with a
+  five-second limit and a 1 MiB output limit (`REVISION_LIST_SECONDS`, `REVISION_LIST_LIMIT`); each answer
+  cached for the hook call, and a failed, timed-out or oversized run read as unknown, which asks
+- The release tooling's `run`: the release export script, which is not shipped, runs on macOS only and
+  stays outside the layer
+
+Command lines split or quoted:
+- `core/gate/spec-approval-gate.py`: the gate's Bash analysis tokenises with `shlex` in POSIX mode and
+  re-quotes nested bodies with `shlex.quote`; this is the Bash grammar itself, not a configured command, and
+  stays (a PowerShell command is parsed by PowerShell's own parser instead; the static command line of a native
+  program it runs is quoted with `shlex.quote` for the same Bash analysis and the command rules)
+- `core/gate/review-isolation.py`: `shlex.split` cross-checks the isolation hook's own scanner on a Bash
+  command; the same grammar, it stays
+- `core/deps/install-ask-hook.py`: a `shlex` lexer splits a command that may be one plain `install.py --apply`
+  call, with `\` as the escape character for Bash and the backtick for PowerShell (whose reading falls back to
+  Bash's), after Bash line continuations are joined; only a command that is that one Python call, with no shell
+  punctuation, expansion or second statement, has its plan described, `--confirm` and `--data-dir` read from its
+  own arguments with the last one winning; the Windows install forms it asks about are matched by pattern in
+  normalised copies, never split, so no PowerShell grammar is needed there
+- `core/scripts/spec-external-review.py`: the configured `external_review_command` (`command_words`, used by
+  `redacted_command`, `command_program` and the settings check) is a JSON array of strings on every host; a
+  string that is not one is still split by `shlex.split` on POSIX, as before, and refused on Windows, where
+  shlex would read a path's backslashes as escapes
+- `core/scripts/dependency-audit.py` and `core/scripts/iac-scan.py`: `shlex.split` of a command line the
+  plugin itself recorded in the snapshot's gate records, and `shlex.quote` (`shell_arg`) when it records one;
+  the record format stays a POSIX-quoted line, which both hosts read with the same function. Neither module
+  takes a configured command: their tools are found, never named in settings, so there is no string
+  configuration to keep compatible
+- `core/scripts/review-prepare.py` and `core/deps/install.py`: `shlex.join` of a command printed for the
+  user or recorded in a gate record (`python3 -I <script> ...`); on Windows the printed form must be one the
+  user's shell accepts, which the skills' script calls settle
+- `core/deps/depslib.py`: `shlex.quote` when an argument array is shown to the user
+- `core/scripts/tf-scratch.py`: `shlex.join` of a command shown in its JSON (a gate record's `--command`) and
+  of the `env-prefix` line the Terraform skill writes in front of an in-place command (POSIX only; refused on
+  Windows)

@@ -21,7 +21,8 @@ against the docs` instead, and the main conversation re-reads the page.
 ## 1. Build, tests and static analysis
 
 - Build and test through the project's own entry point: its `scripts/` wrappers when its rules say so,
-  else the wrapper it ships (`./mvnw`, `./gradlew`), else `mvn` or `gradle`. The wrapper pins the tool
+  else the wrapper it ships (`./mvnw`, `./gradlew`; under PowerShell on native Windows `.\mvnw.cmd`,
+  `.\gradlew.bat`), else `mvn` or `gradle`. The wrapper pins the tool
   version the project tested with
 - Tests first with JUnit 5 (and AssertJ when the project uses it): write the test, run it, see it fail
   because the behaviour is missing, then write the code. Each test cites its item ID or `TC-xxx` literally in

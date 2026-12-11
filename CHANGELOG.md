@@ -3,6 +3,369 @@
 Versions follow semantic versioning: a major version changes the gate's approval grammar or the
 specification input formats, a minor version adds a stack or a check, a patch fixes or updates facts.
 
+## 0.6.0 — 2026-12-11
+
+### Added
+
+- Native Windows support (x64), next to macOS, Linux and WSL2; the guide is
+  [docs/user-guide/windows.md](docs/user-guide/windows.md). A platform layer, `core/platform/`, holds every
+  operation that differs between POSIX and Windows: owner-only access lists instead of mode bits, handle-based
+  path checks that refuse UNC paths, device namespaces, drive-relative paths, alternate data streams, reserved
+  device names and 8.3 short names, locks, child processes in a Job object with an environment built from
+  nothing, and programs resolved to absolute paths outside the repository (a `.cmd` or `.bat` launcher runs
+  through `cmd.exe /d /s /c`, with only arguments that `cmd.exe` cannot reinterpret)
+- The PowerShell tool is gated: each command is parsed by PowerShell's own parser, with the engine the tool runs
+  (PowerShell 7 at its install location, else Windows PowerShell 5.1, never through PATH), and checked against
+  a positive allowlist. Before approval only reading and listing, writes in the planning folders, git's read
+  commands and the plugin's own scripts run; a command that cannot be parsed or holds a construct the analysis
+  cannot see into is denied before approval and asks after it; an AWS Tools cmdlet that changes something asks
+  before and after. Reviewer subagents' PowerShell calls are denied
+- Bash under Git Bash keeps the Bash analysis with Windows paths (`C:\x`, `C:/x` and `/c/x` name one file), and
+  a Windows interpreter it starts, or a command that switches MSYS argument conversion off, counts as a command
+  the gate cannot see into
+- Setup on Windows: `skills/setup/scripts/bootstrap.py`, with `--link-python3`, which makes `python3` name the
+  installed Python by a hard link `python3.exe` beside `python.exe` (the python.org full installer provides
+  no `python3`, and every hook starts it). The doctor reports the Windows host (PowerShell engines, Git Bash,
+  the `python3` link and whether it went stale after an upgrade, the long-path setting); install recipes for
+  Windows, winget used only where it is on PATH, with vendor downloads otherwise; the session-start notice
+  names the fix when `python3` is missing, a Store placeholder or stale
+- The external reviewer on Windows: the AWS CLI resolved by absolute path, the `api-key` mode without the bash
+  wrapper (the request made by the review script itself, the key only in its header), and state under
+  `%LOCALAPPDATA%`
+- `core/scripts/tf-scratch.py`: the Terraform skills' repository-code procedure (the listings, the private
+  scratch copy, the run's own CLI configuration, `init`, `validate`, `fmt`, TFLint) as one script, the same
+  call from Bash and PowerShell, replacing the shell pipelines the skills used to compose
+- `core/.gitattributes` and `skills/.gitattributes` ship: `text eol=lf` for the scripts that start with a `#!`
+  line, setup's bootstrap scripts, the plan and specification templates, the CloudFormation Guard rules and the
+  IaC scan's check map, so a git checkout with `core.autocrlf` keeps them LF. A copy made without git keeps the
+  line ends it was given
+- The opt-in hook timing log is written on native Windows too, in
+  `%LOCALAPPDATA%\implement-from-spec\hook-timing\`, with the same record format and 64 MiB cap
+- From PowerShell, an npm launcher (`cdk.ps1`, `npm.ps1`, `npx.ps1`) found on PATH whose text is exactly the one
+  npm generates is judged as the program it starts, so the command rules read `cdk synth` and `cdk deploy` as
+  from Bash; any other PowerShell script stays opaque. Not yet run on Windows
+
+### Changed
+
+- Hooks run in exec form (`"command": "python3"` with `args`), with no shell, on every platform. The
+  session-start hook's time limit is 20 seconds (was 10)
+- The setup skill starts `bootstrap.py` (`python3 -I`) instead of `bootstrap.sh`, with the same options and
+  exit codes. It cannot catch, before Python runs, the macOS `python3` placeholder without the Command Line
+  Tools that `bootstrap.sh` caught; the shell then shows its own message
+- `external_review_command` accepts a JSON array of strings on every host; on native Windows that is the only
+  form. A shell-style line still works on macOS and Linux
+- An existing `~/.local/state/implement-from-spec` of your own that others can read but not write (older
+  releases created it 0755) is narrowed to 0700 instead of being refused; one others can write is still
+  refused
+- The plan digest reads a CRLF pair as LF, so a checkout that converts line endings keeps the approval; a plan
+  with CRLF line endings now has a different digest than before
+- The dependency audit appends the build tool's standard error after its standard output; the two are no
+  longer interleaved in the log
+- On macOS and Linux a PowerShell tool call in a gated session asks after approval
+- A failed append to the hook timing log is counted, on every host: one line (UTC time, error class, message)
+  in `<log name>.failures.tsv` beside the log, capped at 1 MiB, whose line count is the number of appends lost.
+  When the timing directory itself is refused, neither file is written
+- A PATH entry in double quotes is read without its quotes by every program search of the plugin (the doctor's
+  host report, the `pwsh.exe` comparison, git and the other tools the scripts start, the gate's model of
+  PowerShell's search), through one reader. Before, the Terraform runner and the IaC scan dropped such an entry,
+  and the dependency audit's build-tool PATH and the gate's PowerShell search joined it, quotes and all, to the
+  working directory. A relative entry is skipped by the scripts; the gate's PowerShell search reads it against
+  the current location, as PowerShell does
+- The private run directories that hold a tool's output are removed with retries, and a later run removes
+  those left behind for more than 24 hours (on Windows a process of the ended run can hold a file open for a
+  moment)
+- When a process a tool started is still running after the tool's teardown, the IaC scan, the dependency audit,
+  `tf-scratch.py`, the external review, the doctor and setup report it as a `Warning:` line and, in their JSON, a
+  `warnings` list, and the skills show it to you; the status and exit code are unchanged
+- The dependency audit's inventory names the Gradle launch that ran: the wrapper distribution's own `gradle`, or
+  on Windows `java` with the wrapper's main class, instead of `./gradlew`. The remedies still name the wrapper
+  script you run
+- implementing-terraform-from-spec starts on any Terraform request against a specification before it reads the
+  repository, including a repository that pins CloudFormation or CDK; its conflict step names the conflict and
+  the matching skill and asks. The description now routes CloudFormation and CDK requests to those skills
+  instead of reading "Not for CloudFormation or CDK projects"
+
+### Fixed
+
+- When the gate could not record a prompt (its state unusable), the block it printed could follow plain
+  context and then not block the prompt; it now blocks with exit status 2 and the reason on standard error
+- On a Python without `os.waitid` (the Python 3.9 macOS ships), a process a scanner or build tool left behind
+  after it exited normally was not killed. Its process group is now killed once the child has ended, with or
+  without `os.waitid`
+- A hook call that held the gate's or the reviewer isolation's state lock and did not end made every later hook
+  call of the session wait until Claude Code's hook time limit. The wait is now 5 seconds; past it the gate denies
+  the call, before and after approval alike, since what the session approved cannot be read without the lock, an
+  approval reply is not recorded and a gated skill does not start, and the isolation hook denies a registered
+  reviewer's call. The reason says the lock is held
+- The `python3` link check of setup on Windows reads PATH through the plugin's shared PATH reader, so a doubled
+  or unmatched quote around an entry no longer counts as the interpreter's directory
+- When the gate's path module could not load, its fallback refused every plugin skill, ungated ones included; it
+  now reads the skill's `gate_rules.json` entry, so an ungated skill starts, and a skill whose entry cannot be
+  checked is still refused
+- Inline code with `open('a')` counted as a writer, its file name read as a mode; a mode is now an argument after
+  the first, so `open('a')` reads a file named `a`
+- When the IaC scan's total time limit fell while a gate record was being written, the record and its sidecar
+  could be left out of step, and every later read then refused the gate. The limit now waits until both are
+  written, and the phase still ends at the limit
+- The gate reads a path literal in inline code as the shell and then the code quote it. Before, any quote could
+  pair with any other, so a piece of the code could be taken for a write target
+
+### Known limitations
+
+- No sandbox on native Windows: Claude Code runs commands unsandboxed there. Use WSL2 for containment
+- The gate eval cases cannot run on native Windows: `claude plugin eval` refuses to start without a sandbox.
+  The eval scaffolds are bash, so the PowerShell-only configuration cannot run staged eval cases
+- The external review needs Git Bash on Windows, because reviewers' PowerShell calls are denied
+- On Windows the Terraform skills do not run the targeted plan or `terraform test`; they are the operator's
+  step
+- Claude Code finds `pwsh.exe` through PATH, while the gate parses with the engine at its install location. The
+  gate refuses to parse when its own PATH search finds a different `pwsh.exe`, but a lookup by Claude Code that
+  differs from that search is not seen
+- winget is absent on Windows Server; many Windows install recipes come from vendor documentation and are
+  marked as not yet run end to end
+- `install.py --uninstall` does not remove the `python3.exe` link
+- A Microsoft Store, Scoop or other second `pwsh.exe` first on PATH makes every PowerShell command of a gated
+  session unparseable (denied before approval, asking after it) until it is removed from PATH or
+  `C:\Program Files\PowerShell\7\` comes before it; the guide gives the steps
+- From PowerShell, an npm launcher whose text differs from npm's generated one, or one named by its path, asks
+  after approval; this is the current behaviour and may change
+- On native Windows the gate eval cases do not run (`claude plugin eval` refuses to start without Claude Code's
+  Windows sandbox), 29 product tests have no Windows equivalent (the guide's "Test status" names them by kind),
+  and the opt-in end-to-end passes and the installer's real downloads were not part of this release's Windows run
+- A git subcommand that a git release newer than the plugin's list adds is opaque until the list includes it:
+  denied before approval in a gated project, asking after it
+- A git subcommand that writes files and that the plugin's writer lists miss is read as writing only inside
+  `.git`, so from Bash before approval it is not caught
+- After approval the gate lists only the revisions a git command names: the intermediate commits of a stopped
+  rebase are not listed, and `git cherry-pick` and `git revert` of a commit that adds `.claude/` do not ask. A pull
+  from a remote always asks after approval, and `HEAD~0` counts as another revision. A formatter or git work-tree
+  command at the top of a repository whose `.claude/` holds settings or hooks asks at every run
+- With the skills installed without the plugin's hooks registration (skill mode), `git -C` and a `cd` may still
+  lead git into any repository a plan was written in, without a question. With the plugin, starting a gated skill
+  through the Skill tool after a `cd` into another repository adds that repository to the ones git may be led
+  into
+- In skill mode a git work tree in which no plan was written is not enrolled, so before approval a formatter,
+  archive extraction or inline code run in a directory above it is not denied
+- Before any plan of the session is approved, a command that writes anywhere under a directory holding your
+  Claude settings or hooks asks rather than being denied
+- `uv sync` and `uv add` build the project, and a build backend runs the repository's code, which can write
+  anywhere
+- Inline code that spells every path it writes is judged by those paths; its working directory asks after
+  approval only where settings or hooks are already there
+- uv's options are tables the gate keeps from uv's command-line reference: a command with an option missing from
+  them (one a newer uv release adds) is denied before approval and asks after it until the tables are updated.
+  A program an interpreter reads from standard input is not read, as a script file is not; it counts as writing
+  anywhere under its directory, and so does an interpreter started with no words at all (a bare `python3`), so
+  such a command asks after approval at the top of a project although it may write nothing. From PowerShell, a
+  program a PowerShell pipeline feeds to an interpreter with options but no program word
+  (`Get-Content x.py | python -u`) is not seen.
+  `uv run --script`, `--isolated` and `--with` count as syncing the project as a plain `uv run` does, and the
+  inline-code write scan also matches write words inside string literals: both can deny or ask where nothing is
+  written
+- On Windows a reviewer's Bash word that starts with one letter and a colon not followed by a slash (`a:b` as a
+  search pattern) is refused as a drive-relative path even when it names no path
+
+### Security
+
+- Setup's state is protected at its Windows location under `%LOCALAPPDATA%`, which the gate denies to tool
+  calls as it does `~/.local/state` on POSIX
+- A lock file that is a link or writable by others, and a review home that is not your own, are refused
+- The IaC scan's scanner input is a read-only tree, and copies a tool must read but never start get no
+  executable bit (on Windows a deny-execute entry)
+- git is resolved to an absolute path outside the repository on Windows; sensitive file names are matched in
+  their `/` spelling there
+- Windows path spellings that name another file (an alternate data stream, a trailing dot or space, a reserved
+  device name, an 8.3 short name, a bare drive letter) are refused for edits, Bash and PowerShell before the
+  gate's guards see the path: an edit is denied, a shell write is denied before approval and asks after it
+- Batch files (`.cmd`, `.bat`) run from PowerShell are never permitted before approval, and a batch file given
+  an argument that `cmd.exe` would interpret is treated as opaque, from PowerShell and from Git Bash
+- PowerShell's session functions (`cd..`, `cd\`, `cd~`, the drive functions `A:` to `Z:`, `mkdir`, `help` and
+  the rest) are opaque, so a command that changes the location asks rather than having its later relative
+  writes judged against the old location
+- A native program called from PowerShell is found in PowerShell's own search order (PATH entries in order,
+  `name.ps1`, then `PATHEXT`); a first match that is untrusted, a script, a file started through its
+  association, or no match at all is opaque instead of being passed over or permitted
+- Before approval no path with a `.git` component is written in the folders writable before approval, on every
+  platform, and the PowerShell read allowlist no longer accepts `git -C`, `--git-dir` or `--work-tree`
+- git commands that write a path the command names are counted as writes, from Bash and from a native git after
+  approval in PowerShell: `git bugreport`, `diagnose`, `bundle create`, `merge-file`, `mailsplit`, `mailinfo`,
+  `format-patch -o`, `clone`, `init`, `worktree`, `credential-store`, the marks of `fast-export` and
+  `fast-import`, `read-tree --index-output`, `apply --build-fake-ancestor`, the pack, index and commit-graph
+  commands given an output path, and `interpret-trailers --in-place`, with each relative path placed where git
+  puts it. One table in `core/gate/ps_tables.json` lists the work-tree writers and these path writers for both
+  shells. `git apply --unsafe-paths`, `git fast-import --allow-unsafe-features` and `--relative-marks`, and
+  `git checkout-index --prefix` write paths their input names and are opaque: denied before approval in a gated
+  project, asking after it
+- With the plugin, `git -C`, `--git-dir`, `--work-tree` and a `cd` lead git without a question only into the
+  working directory's repository and the repositories gated skills were started in; a repository a plan was
+  written into no longer counts
+- After approval, a command that can write anywhere under a directory asks when that directory holds the user's
+  Claude settings or hooks or a project's `.claude/` settings or hooks: a formatter, an archive extraction, a git
+  report, clone or worktree directory, `rm -r`. `tar`, `bsdtar`, `unzip`, `patch`, `git apply` and `git am` ask at
+  or above such a directory even when nothing is there yet. git commands that write tracked files back also ask
+  when the project's index tracks such a file that is not on disk; the gate reads the index file itself rather
+  than run git, and an index it cannot read counts as tracking one
+- Before a project's approval, a command that can write anywhere under a directory (a formatter, an archive
+  extraction, `patch`, inline interpreter code) is denied when that directory holds the project, as a write into
+  the project is; a project a gated skill was started in without a plan counts as not approved. Above approved
+  projects only, the rules for guarded settings decide as before
+- `uv add`, `remove`, `lock`, `sync` and `version` count as writing `pyproject.toml`, `uv.lock` and the
+  environment (`.venv`, or `UV_PROJECT_ENVIRONMENT`) of each directory holding a `pyproject.toml` from the
+  directory uv starts in (`--project`, `UV_PROJECT`, `--directory`, `UV_WORKING_DIR`, else the working directory)
+  up, and the cache where `--cache-dir` or `UV_CACHE_DIR` places it, instead of anywhere under the project; `uv
+  init` still counts as writing anywhere under its directory. uv's options before the subcommand that take a value
+  are skipped, so `uv --project DIR sync` is read as `uv sync`. Before, a `uv sync` run from `ai-planning/` was
+  permitted before approval although it writes the project's lock and environment
+- Inline interpreter code (`python3 -c`, `node -e`, a here-document) counts as a writer unless its text shows it
+  only reads: no write the gate knows, no code built at run time (`exec`, `eval`, `getattr`, `importlib`, a
+  computed `require`, `ctypes`, `createWriteStream`), and every `open()` reads. Code that runs commands, writes a
+  path it computes or is not in its words counts as creating the paths its input names, like an archive
+  extraction: after approval it asks when its working directory is at or above a project's `.claude/` or your
+  Claude configuration directory, settings there or not
+- `uv run` counts as writing what `uv sync` writes, since it brings the project environment up to date before
+  it runs its command: without `uv.lock` under `--frozen`, `--locked`, `UV_FROZEN` or `UV_LOCKED`, and nothing of
+  the project's under `--no-sync`, `--no-project`, `UV_NO_SYNC` or `UV_NO_PROJECT`, or when no `pyproject.toml`
+  is found; `--active` adds `VIRTUAL_ENV`. Before a plan's approval, `uv run pytest` in a project with a
+  `pyproject.toml` is now denied and `uv run --no-sync pytest` is allowed; before, `uv run` wrote the project's
+  lock and environment unseen. The command `uv run`, `uv tool run` or `uvx` runs is judged as its own command,
+  past uv's options (`uv --project . run ...`, `uv run --extra dev ...`), in the directory `--directory` names;
+  `uv run -m NAME` is `python -m NAME`
+- `uv venv [PATH]` counts as writing `PATH`, or `.venv` (and `UV_PROJECT_ENVIRONMENT` when set), under its working
+  directory; `uv v` and `uv virtualenv` are `uv venv`
+- An option uv's tables do not know makes a uv command opaque (denied before approval in a gated project, asking
+  after it): among uv's global options, those of `uv run`, `uv tool run` and `uvx` before the command they run,
+  and every option of `uv venv`, `sync`, `lock`, `add`, `remove`, `init`, `version` and each `uv pip`
+  subcommand, since such an option may take a value and which word is the command or the path written is then not
+  known. `--no_workspace` counts as `--no-project`, and `--no-frozen` or `--no-locked` after
+  `--frozen` or `--locked` switches it back
+- `uv run -` and `uv run <URL>` run as `python -` and `python <URL>`: a script the command holds (a here-document
+  or here-string) is read as inline code, and any other counts as creating the paths its input names, denied
+  before approval in a project and asking after it at or above a project's `.claude/` or your Claude
+  configuration directory
+- On Windows a registered reviewer's drive-relative path or word (`C:x`, a bare `C:`, the `C:Projectsx` Git Bash
+  makes of an unquoted `C:\Projects\x`) is refused for Read, Grep, Glob and every Bash word. Before, such a word
+  was checked as a name inside the working directory and allowed, although Windows reads it from the drive's own
+  current directory
+- `deno`, `bun`, `php` (and `php8.x`), `nodejs`, `pypy` and `pypy3` are interpreters whose inline code the gate
+  reads, each by its own options: `python -c`, `node` and `bun` `-e`, `-p`, `--eval` and `--print`, `ruby -e`,
+  `perl -e` and `-E` (combined too: `-ne`), `php -r`, `-B`, `-R` and `-E`, `deno eval`. Before, `node -p` and
+  `node --eval` were not read as inline code. The write scan knows PHP's file and process functions, Perl's
+  built-ins without parentheses, `sysopen` and `qx`, Ruby's `FileUtils`, `File`, `Dir`, `IO`, `spawn` and `%x`, and
+  Deno's and Bun's file system and process APIs. Only a python name takes `-m` as a module
+- The gate parses a PowerShell command only when the `pwsh.exe` PATH finds is the engine at its install
+  location (or, with Windows PowerShell alone, when PATH holds no `pwsh.exe`)
+- From PowerShell, a `/x` path word reaches a native program unconverted, so the gate no longer resolves it
+  through Git Bash's mount table; a PowerShell write the gate cannot resolve asks after approval
+- PowerShell write paths other than `-LiteralPath`, redirections included, refuse wildcard characters
+- The install ask covers more Windows install forms: `winget import` and `configure`, `scoop`,
+  `Install-WindowsFeature`, the AppX, MSIX and Windows package and feature cmdlets, `dism` package and feature
+  options, installer packages run directly, a download saved to a file and then run, commands split over
+  continued lines, and a PowerShell call operator with a computed program name; also `wusa`, `.msu` and
+  `.appinstaller` packages, and a program named by its path (`& C:\Tools\choco.exe install git`)
+- From PowerShell, a script named by its path (`.\x.ps1`) and a program named by a path without an `.exe`,
+  `.com`, `.cmd` or `.bat` suffix are opaque: such a script runs in the session, so a location it sets would
+  hold for the later commands. Before, such a call was read as an ordinary program
+- The dependency audit on Windows refuses a batch git (`git.cmd`, `git.bat`) first on PATH, with an error that
+  names it, because `cmd.exe` would parse the repository path again
+- git commands whose effect their words do not show are opaque, from Bash and from PowerShell and on every
+  platform: denied in a gated project before approval, asking after it. That covers a global option other than
+  `--no-pager` and `-P` (`-c`, `--config-env`, `--exec-path`, `-p`); `-C`, `--git-dir` and `--work-tree`, and a
+  `cd`, `pushd` or `env -C` earlier in the same command, that lead git out of the working directory's repository
+  and the project repositories the session works in; a subcommand git does not have built in (an alias, a
+  `git-<name>` program on PATH); `git help`, `--help` and a lone `-h`; the subcommands, forms and options that
+  start a program (`difftool`, `hook`, `maintenance`, `submodule foreach`, `bisect run`, `--ext-diff`,
+  `--textconv`, `--upload-pack`, `grep -O`, `rebase -x` and others); `git config --edit` and a `git config`
+  write with `--global`, `--system` or `--file`; and a `GIT_*`, pager or editor variable the command sets, on
+  Windows in any letter case. git's configuration, the repository it reads and the programs it starts can come
+  from any of these, so a command the gate permitted before approval could run a program
+- An abbreviated git option counts as the option: git accepts any unambiguous prefix of a long option, so
+  `git ls-remote --upload-p=<command> .` (which runs the command), `git config --glob`, `git config --ed`,
+  `git cat-file --fil` and `git cat-file --textc` are opaque like `--upload-pack`, `--global`, `--edit`,
+  `--filters` and `--textconv`. Real options that only share a prefix with one of these (`git grep --text`,
+  `git rev-list --filter`) are unaffected
+- In PowerShell, an assignment to `$env:GIT_*`, `$env:PAGER`, `$env:EDITOR`, `$env:VISUAL` or `$env:SSH_ASKPASS`,
+  or an `env:` path given to a command that is not a read cmdlet, makes every later git of the same command
+  opaque, with the variable named
+- From Bash, `git -C <project>` (and `--git-dir`, `--work-tree`) into a project repository the session works in
+  is not opaque, also from a working directory outside it, so a reviewer outside the repository it reviews is not
+  asked at every step; this holds for every caller, and that repository's own configuration runs, as for
+  `git status` inside it. Any other repository is opaque
+- An interpreter that reads its program from standard input the command does not hold counts as creating the
+  paths its input names, as `uv run -` does: `python3 - < x.py`, `cat x.js | node`, `python3 /dev/stdin`,
+  `node -i`, `php -a`, `ruby -`, `perl -`, `bun run -`, `deno run -`, and an interpreter with no program word
+  whose input is fed by a `<` or a pipe, or that has no words at all. Denied before approval in a project, asking
+  after it at or above a project's `.claude/` or your Claude configuration directory. A here-document or
+  here-string fed to it is still read as inline code, unless a `<` after it replaces it. Before, such a program
+  was not counted at all
+- uv's output writers count as writes: `uv export -o` and `uv pip compile -o` the file they name; `uv build` its
+  `-o`/`--out-dir`, else `dist/` in the source directory (with `--package`, `--all` or `--all-packages` also in
+  every project root above it); `uv format`, unless `--check` or `--diff`, anywhere under its directory and every
+  project root above it; `uv pip install`, `sync` and `uninstall` the `--target` or `--prefix` directory, unless
+  `--dry-run`, where an install counts as creating what the packages name. An option of `uv build` or
+  `uv format` that uv's tables do not know makes the command opaque
+- From PowerShell, a program typed with its launcher's or a `PATHEXT` suffix is that program for the command
+  rules, so `cdk.ps1 deploy` asks after approval as `cdk deploy` does; before, it did not. A comma list, a
+  parameter with an attached value (`-c:x`) or `--` passed to an npm launcher is opaque, since the launcher gets
+  them as a script's arguments. git's read-only exception and the exception for `python3` running the plugin's
+  own scripts apply only to that program's own binary (`git.exe`, `python3.exe`), never to a launcher or another
+  file of that name found first on PATH
+- Every loader of the plugin's own modules (the setup scripts, the review and audit scripts, the plan digest)
+  compiles them from source and neither reads nor writes bytecode, so a `.pyc` planted beside them is never run
+  and no `__pycache__` is written into the plugin's tree
+- The dependency audit refuses, on Windows, a revision entry it would write out whose name holds a `\` or a `:`,
+  or a component Windows reserves, rewrites or may read as a short name, since Windows would open it as another
+  path, possibly outside the scratch directory; check the revision out and run `audit --repo` instead. On every
+  platform, a `.mvn/maven.config` that is a link, unreadable or over 64 KiB stops the audit (partial coverage),
+  since the options it passes cannot be checked; before, such a file was read as absent
+- The install ask reads a `#` inside a word as text. Before, it hid the rest of the line, so in a command that
+  ran two `install.py --apply` calls separated by `;` the question named the first plan while the shell also
+  applied the second
+- The install ask sees more PowerShell forms: a comment between `&` or `.` and its target, a target word that
+  expands a variable after its first character, `Start-Process` and `Invoke-Item` given a computed path,
+  `Invoke-Expression` given a variable or expression, and statements continued over lines. The question is bound
+  to the `install.py` call it names
+- The dependency audit refuses a repository input that has another name (a hard link), which can be a file outside
+  the repository: a requirements or lock file, a `.tf` file, wrapper properties or `.mvn/maven.config`. On Windows
+  it trust-checks the Java and the cached Gradle launcher a Gradle run uses
+- The advisory-data import rules match the plugin's `dependency-audit.py` written with backslashes or a drive
+  prefix, so a local advisory dataset imported from PowerShell or a quoted Bash word asks as it does from a
+  forward-slash path
+- Inline code that computes the paths it writes (`open(sys.argv[1], 'w')`) has every argument word after its code
+  judged as a path it writes, so after approval such a write to guarded settings asks as the same path written as
+  a literal does
+- Before approval a write under the planning folders that names a git control entry (`HEAD`, `config`,
+  `packed-refs`, `commondir`, or a component `objects/`, `refs/`, `hooks/`, `info/`, `worktrees/`) is denied; after
+  approval a write that completes or adds to a bare repository's layout there is denied. A directory holding
+  `HEAD`, `objects/` and `refs/` is a repository boundary for `git -C`
+- Before approval `git init` and `git clone` into a planning folder are denied, and an archive extraction or tree
+  copy into one is denied when its members hold a `.git` or a git control entry or cannot be listed; after approval
+  `git init --bare` and `git clone --bare` or `--mirror` there ask. Inline code that names the gate's folder or
+  scripts is opaque
+- Repeated `git -C` options are composed as git composes them, `env`'s options are read by one parser (`-u`,
+  clusters and `-S` no longer hide `-C`), and an `env -S` string the gate cannot split is opaque. `git config -f`
+  in a cluster, every `--output` and archive `-o` of git, and `pip install --target`, `--prefix` and `--root` are
+  read as the writes they are
+- `py`, `pyw` and `pythonw` are Python to the gate, its version selector skipped. `uv export` writes `uv.lock`
+  unless frozen or locked; `uv cache clean` and `prune`, `uv python install`, `upgrade`, `uninstall` and `pin`
+  count as their writes; a uv subcommand without an option table is opaque. `python -i` and a program read from
+  `/dev/stdin` or `/dev/fd/N` count as creating what their input names. A string literal with an escape or a
+  prefix counts as a computed path
+- After approval, in a project with a `.claude/` entry, `git checkout`, `switch`, `merge`, `rebase`, `reset` and
+  `pull` of another revision, and `git restore --source`, ask. In a project without one, the revision is listed
+  with a read-only `git ls-tree`, and the command asks when it brings a `.claude` entry or when the listing cannot
+  tell (an unknown name, a failed listing, a pull from a remote)
+- From PowerShell, AWS Tools cmdlets bind their arguments from a parameter table per cmdlet, and a credential,
+  profile or endpoint parameter (`-ProfileName`, `-Credential`, `-EndpointUrl`, `-AccessKey` and the others) makes
+  the command opaque, since a profile can run an external program
+- Guarded paths are judged on the name as given, and a `.claude/` folder that is itself a link is seen through.
+  An approval in one repository never turns another repository's denial into a question. An MCP tool call asks
+  while the working directory's or an enrolled project's plan is not approved. On Windows a path that resolves to
+  a UNC or device path is refused
+- Setup resolves the tools it starts on the PATH the child gets, checks an absolute tool path before running it,
+  and extracts an archive with every file created exclusively
+- The external review never prints an API key or another credential in an error message, and reads the
+  manifest's paths in git's `/` form on every host
+
 ## 0.5.0 — 2026-11-30
 
 ### Added

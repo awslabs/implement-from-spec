@@ -637,6 +637,10 @@ Build tool and project:
     is the long name (`--non-recursive`, `--projects`, `--resume-from` or `--file`); any form Maven
     reads is refused, short or long, one or two leading dashes, and with its value attached or after `=`
     (`-N`, `-pl`, `--pl=app`, `-ffoo.xml`, `--file=foo.xml`)
+  - Maven: `.mvn/maven.config` is a link, not a regular file, unreadable or over 64 KiB, so the options it
+    passes cannot be checked for one that makes Maven build only part of the project: replace it with a
+    regular file of at most 64 KiB, then run the audit again. Maven itself reads a linked file, so a link
+    stops the audit even when its target is harmless; a missing or empty file does not
   - `snapshot does not cover the build`, every `--files` review: the snapshot holds the files named with
     --files only, and any other file of the working tree, one created later included, can change what the
     build resolves without the snapshot showing it: take a snapshot of the working tree or of a commit
@@ -706,6 +710,12 @@ The review and the commit to audit:
 - `revision cannot be written`:
   - an entry of `<revision>` would leave the scratch directory: check it out and run `audit --repo` on
     that working tree, where git refuses such an entry
+  - on Windows, an entry of `<revision>` holds a `\` or a `:`, which Windows reads as a separator, a drive or a
+    data stream, or has a component Windows reserves, rewrites or may read as a short name (a device name
+    such as `CON` or `nul.txt`, a reserved or control character, a trailing dot or space, a name such as
+    `PROGRA~1`): check it out and run `audit --repo` on that working tree, where git refuses such an entry.
+    git keeps such a name as one component, but Windows would open it as another path, possibly outside
+    the scratch directory. On macOS and Linux these names are ordinary file names and are written as such
   - `<file>` of `<revision>` (`<reason>`): check it out and run `audit --repo` on that working tree
   - `<a>` and `<b>` of `<revision>` differ only in letter case or Unicode normalisation, which the
     scratch directory's file system does not tell apart: set TMPDIR to a directory on a case-sensitive

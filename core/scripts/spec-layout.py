@@ -227,20 +227,28 @@ DELETED_RE = re.compile(r"^\s*[-*]\s+[`*]*deleted[`*]*\s+(?:—|–|-|:)\s+`([^`
 UNSAFE_RE = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069\u200e\u200f\u061c\ud800-\udfff]")
 
 
+def _source_spec(name: str, path: str):
+    """The import spec of the plugin's file `path` as module `name`, with a loader that compiles the source and never
+    reads or writes bytecode: no .pyc file, a planted one included, can stand in for the plugin's code, and no
+    __pycache__ is written into the plugin's directory, which is read-only content once installed. A file that cannot
+    be read raises OSError, and one that does not compile SyntaxError, from exec_module, as the standard file loader
+    does. Identical in every script of this directory that loads a sibling by path."""
+    import importlib.machinery
+
+    class SourceOnly(importlib.machinery.SourceFileLoader):
+        def get_code(self, fullname):
+            return self.source_to_code(self.get_data(self.path), self.path)
+
+    return importlib.util.spec_from_loader(name, SourceOnly(name, path))
+
+
 def load_trace():
-    """spec-trace.py, the sibling that owns the item-ID and test-file rules, loaded by its path (works
-    under python3 -I, which keeps the script's directory off sys.path)."""
+    """spec-trace.py, the sibling that owns the item-ID and test-file rules, loaded by its path and compiled from
+    source (_source_spec; works under python3 -I, which keeps the script's directory off sys.path)."""
     path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "spec-trace.py")
-    spec = importlib.util.spec_from_file_location("ifs_spec_trace", path)
-    if spec is None or spec.loader is None:
-        raise ImportError(f"cannot load {path}")
+    spec = _source_spec("ifs_spec_trace", path)
     module = importlib.util.module_from_spec(spec)
-    # No __pycache__ in the plugin's directory: an installed plugin is read-only content.
-    previous, sys.dont_write_bytecode = sys.dont_write_bytecode, True
-    try:
-        spec.loader.exec_module(module)
-    finally:
-        sys.dont_write_bytecode = previous
+    spec.loader.exec_module(module)
     return module
 
 
@@ -252,15 +260,9 @@ def load_draft_digest():
     """core/gate/draft_digest.py, the one definition of a draft's digest and of the plan's `Draft digest:` line,
     which the approval gate uses too; loaded by its path, as spec-trace.py is."""
     path = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "gate", "draft_digest.py")
-    spec = importlib.util.spec_from_file_location("ifs_draft_digest", path)
-    if spec is None or spec.loader is None:
-        raise ImportError(f"cannot load {path}")
+    spec = _source_spec("ifs_draft_digest", path)
     module = importlib.util.module_from_spec(spec)
-    previous, sys.dont_write_bytecode = sys.dont_write_bytecode, True
-    try:
-        spec.loader.exec_module(module)
-    finally:
-        sys.dont_write_bytecode = previous
+    spec.loader.exec_module(module)
     return module
 
 
@@ -278,15 +280,9 @@ def review_rules():
     (secret_kind): the baseline survey and the secret check reuse them instead of keeping a second list."""
     if "module" not in _REVIEW:
         path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "spec-external-review.py")
-        spec = importlib.util.spec_from_file_location("ifs_spec_external_review", path)
-        if spec is None or spec.loader is None:
-            raise ImportError(f"cannot load {path}")
+        spec = _source_spec("ifs_spec_external_review", path)
         module = importlib.util.module_from_spec(spec)
-        previous, sys.dont_write_bytecode = sys.dont_write_bytecode, True
-        try:
-            spec.loader.exec_module(module)
-        finally:
-            sys.dont_write_bytecode = previous
+        spec.loader.exec_module(module)
         _REVIEW["module"] = module
     return _REVIEW["module"]
 
@@ -320,9 +316,13 @@ def emit(text: str, stream=None) -> None:
 
 def run_git(repo: str, *args: str, stdin: bytes = None):
     """(return code, stdout bytes) of one git command run in REPO without a shell; (None, b'') when git
-    cannot start."""
+    cannot start. The program is spec-trace's git_program: "git" on POSIX, on Windows the absolute, trusted git
+    resolved outside the repository and the working directory."""
+    program = TRACE.git_program(repo)
+    if program is None:
+        return None, b""
     try:
-        proc = subprocess.run(["git", *args], cwd=repo, input=stdin, capture_output=True, check=False)
+        proc = subprocess.run([program, *args], cwd=repo, input=stdin, capture_output=True, check=False)  # nosec B603 - argument list, trusted git, no shell  # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit
     except OSError:
         return None, b""
     return proc.returncode, proc.stdout
@@ -387,11 +387,11 @@ def is_item_path(rel: str, named=()) -> bool:
 
 
 def symlink_on_path(repo: str, rel: str):
-    """The first component of REPO/REL that is a symlink, as a repository-relative path, or None."""
+    """The first component of REPO/REL that is a symlink (or a Windows junction: TRACE.is_link), or None."""
     parts = rel.split("/")
     for i in range(1, len(parts) + 1):
         sub = "/".join(parts[:i])
-        if os.path.islink(os.path.join(repo, sub)):
+        if TRACE.is_link(os.path.join(repo, sub)):
             return sub
     return None
 
@@ -427,7 +427,7 @@ def worktree_view(repo: str, named=()) -> dict:
 
         for dirpath, dirnames, filenames in os.walk(base, onerror=unreadable):
             for name in dirnames + filenames:
-                if os.path.islink(os.path.join(dirpath, name)):
+                if TRACE.is_link(os.path.join(dirpath, name)):
                     raise Unreadable(f"{posix(os.path.relpath(os.path.join(dirpath, name), repo))} is a symlink; a "
                                      "specification holds regular files and directories only")
             dirnames.sort()
@@ -435,7 +435,7 @@ def worktree_view(repo: str, named=()) -> dict:
                 if name.endswith(".md"):
                     add(posix(os.path.relpath(os.path.join(dirpath, name), repo)))
     for rel in [FLAT_FILE] + [FLAT_DIR + "/" + d for d in DOCUMENTS] + sorted(named) + named_documents(named):
-        if rel not in view and (os.path.isfile(os.path.join(repo, rel)) or os.path.islink(os.path.join(repo, rel))):
+        if rel not in view and (os.path.isfile(os.path.join(repo, rel)) or TRACE.is_link(os.path.join(repo, rel))):
             add(rel)
     return view
 
@@ -497,7 +497,7 @@ def walk_draft(draft: str):
             rel = posix(os.path.relpath(full, draft))
             if DIGEST.UNSAFE_RE.search(rel):
                 raise Unreadable(f"the draft holds the name {rel}, which carries a control, separator or bidi character")
-            if os.path.islink(full):
+            if TRACE.is_link(full):
                 problems.append(rel)
                 dirnames.remove(name)
         dirnames.sort()
@@ -1278,7 +1278,7 @@ def cmd_survey(args, rep) -> int:
             reason = "sensitive file (the external review's rule): never read"
         elif rules.EXCLUDE_RE.search(rel) or any(p in SKIP_DIRS for p in parts[:-1]):
             reason = "lock file, build output, cache, vendored or planning file"
-        elif not os.path.isfile(full) or os.path.islink(full) or not inside(full, args.repo):
+        elif not os.path.isfile(full) or TRACE.is_link(full) or not inside(full, args.repo):
             reason = "not a regular file of the repository"
         elif read_text(full) is None:
             reason = f"binary, unreadable or over {MAX_READ} bytes"
@@ -1508,7 +1508,7 @@ def main() -> int:
         # Normalised before anything is examined: "alias.spec/" or "alias.spec/." would reach through a symlink
         # that "alias.spec" names; draft_digest.py examines the entry itself and refuses it.
         args.target = os.path.normpath(os.path.abspath(os.path.expanduser(args.target)))
-        if os.path.islink(args.target) or not os.path.isdir(args.target):
+        if TRACE.is_link(args.target) or not os.path.isdir(args.target):
             sub.error(f"digest: {safe(args.target)} is not a directory (a symlink is refused)")
     else:
         given_repo = os.path.abspath(os.path.expanduser(args.repo))
@@ -1525,7 +1525,7 @@ def main() -> int:
             args.plan = os.path.realpath(args.plan)
         if args.draft:
             planning = os.path.join(args.repo, "ai-planning")
-            if os.path.islink(planning) or not inside(planning, args.repo):
+            if TRACE.is_link(planning) or not inside(planning, args.repo):
                 sub.error(f"{safe(planning)} is a symlink or resolves outside the repository; a draft lives in "
                              "the project's own ai-planning/")
             # The draft's place is checked as given, before anything is resolved: under <repo>/ai-planning/ (the

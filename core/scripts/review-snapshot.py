@@ -163,20 +163,17 @@ from __future__ import annotations
 import argparse
 import contextlib
 import datetime
+import errno
 import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import stat
 import subprocess
 import sys
 import tempfile
-
-try:
-    import fcntl
-except ImportError:  # pragma: no cover - not POSIX; the plugin runs on macOS and Linux
-    fcntl = None  # type: ignore[assignment]
 
 SCHEMA = "ifs-review-snapshot/1"
 GATES_SCHEMA = "ifs-review-gates/1"
@@ -231,7 +228,62 @@ class Failure(Exception):
         self.message = message
 
 
+# The plugin's platform layer (core/platform): locks, private directories, opening below a root and command
+# resolution differ between POSIX hosts and native Windows, and only that package touches the host-specific modules.
+PLATFORM_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "platform")
+# Descriptors in binary mode on Windows (O_BINARY: no newline translation); 0 on POSIX, which has no such flag.
+BINARY = getattr(os, "O_BINARY", 0)
+
+
 # ---------------------------------------------------------------- helpers
+def _platform_loader(platform_dir):
+    """core/platform/_loader.py, the plugin's one loader of the core.platform package, read from platform_dir,
+    compiled from its source (no bytecode read or written) and registered as ifs_platform_loader, once per process.
+    Identical in every module that loads the platform layer. A loader that cannot be read raises ImportError, as does
+    every failure of its load() (PlatformLoadError), and the callers fail closed on it."""
+    path = os.path.realpath(os.path.join(platform_dir, "_loader.py"))
+    loader = sys.modules.get("ifs_platform_loader")
+    if loader is not None and getattr(loader, "__file__", None) == path:
+        return loader
+    try:
+        import _frozen_importlib as bootstrap
+        import _frozen_importlib_external as external
+    except ImportError:
+        import importlib._bootstrap as bootstrap
+        import importlib._bootstrap_external as external
+
+    class SourceOnly(external.SourceFileLoader):
+        def get_code(self, fullname):
+            return self.source_to_code(self.get_data(self.path), self.path)
+
+    spec = bootstrap.spec_from_loader("ifs_platform_loader", SourceOnly("ifs_platform_loader", path))
+    loader = bootstrap.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(loader)
+    except (OSError, SyntaxError) as exc:
+        raise ImportError(f"cannot load {path}: {exc}") from exc
+    sys.modules["ifs_platform_loader"] = loader
+    return loader
+
+
+def platform_module(concern: str | None = None):
+    """core/platform, or its public module `concern` (locking, secure_fs, safe_open, commands, locations, ...),
+    through core/platform/_loader.py, the loader every module of the plugin uses: loaded by its path once per process
+    under the name core.platform, every module compiled from source, so no __pycache__ is written into the plugin
+    (read-only content once installed) and no .pyc stands in for it. Under python3 -I neither this directory nor
+    the plugin root is on sys.path, and core/ itself must never be (its platform/ would shadow the standard
+    library's platform module). review-prepare.py, review-risk.py and spec-external-review.py reach the layer
+    through this function of their review-snapshot.py sibling. A core.platform loaded from another directory is
+    refused, never replaced; every failure is an ImportError."""
+    return _platform_loader(PLATFORM_DIR).load(concern)
+
+
+def on_windows() -> bool:
+    """Native Windows, decided as core/platform decides it (sys.platform, never an environment variable), without
+    loading the layer."""
+    return sys.platform == "win32"
+
+
 def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
@@ -246,9 +298,14 @@ def snapshot_id(manifest: dict) -> str:
 
 
 def state_dir() -> str:
+    """$CLAUDE_PLUGIN_DATA when set, else the plugin's state root: on POSIX $XDG_STATE_HOME/implement-from-spec,
+    else ~/.local/state/implement-from-spec; on Windows <LocalAppData>\\implement-from-spec (core/platform
+    locations, from the known folder, never an environment variable)."""
     data = os.environ.get("CLAUDE_PLUGIN_DATA", "").strip()
     if data:
         return os.path.expanduser(data)
+    if on_windows():
+        return platform_module("locations").state_root()
     xdg = os.environ.get("XDG_STATE_HOME", "").strip()
     if xdg:
         return os.path.join(os.path.expanduser(xdg), "implement-from-spec")
@@ -263,9 +320,54 @@ def git_env(extra: dict | None = None) -> dict:
     return env
 
 
+GIT_PROGRAMS: dict = {}
+
+
+def path_search_dirs(path_value: str, sep: str = os.pathsep, isabs=os.path.isabs) -> tuple:
+    """(the absolute PATH entries in order, the entries skipped because they are not absolute). commands.resolve
+    searches only absolute directories, so a relative entry, or a POSIX list such as "/usr/bin:/bin" inside a
+    Windows PATH (no drive: not absolute there), is never searched; the skipped entries are named when git is not
+    found, so a narrowed PATH is visible in the error rather than read as git being absent."""
+    return platform_module("commands").path_entries(path_value, absolute=True, sep=sep, isabs=isabs)
+
+
+def git_program(root: str) -> str:
+    """The git to run for the repository at root. POSIX: "git", which the exec call looks up on PATH and never in
+    the working directory unless PATH names it. Windows: an absolute path from core/platform commands.resolve, the
+    PATH directories in order, never the working directory or the repository (a program named without a path is
+    otherwise searched for in the current directory before PATH: CreateProcessW, lpCommandLine), only a git
+    that no one but the user or an administrator can change, and never a batch file. A git that cannot be resolved
+    is an error."""
+    if not on_windows():
+        return "git"
+    return windows_git_program(root, os.environ.get("PATH", ""))
+
+
+def windows_git_program(root: str, path_value: str) -> str:
+    """git_program's Windows lookup over the PATH value given, for a caller that decides the host itself and
+    holds the child's PATH (dependency-audit.py's blob reader): one rule for every script of this directory.
+    Remembered per repository, working directory and PATH value; a refusal is a Failure."""
+    key = (root, os.getcwd(), path_value)
+    if key not in GIT_PROGRAMS:
+        commands = platform_module("commands")
+        dirs, skipped = path_search_dirs(path_value)
+        try:
+            tool = commands.resolve("git", dirs, repo=root, cwd=os.getcwd())
+        except OSError as exc:
+            where = f"{len(dirs)} absolute PATH entries searched"
+            if skipped:
+                where += f"; not absolute, so not searched: {', '.join(repr(e) for e in skipped)}"
+            raise Failure(EXIT_ERROR, f"git cannot be run: {exc} ({where})")
+        if tool.kind == "batch":  # cmd.exe would parse the paths and revisions again; Git for Windows has git.exe
+            raise Failure(EXIT_ERROR, f"git cannot be run: {tool.path} is a batch file, not git.exe")
+        GIT_PROGRAMS[key] = tool.path
+    return GIT_PROGRAMS[key]
+
+
 def git_try(root: str, args: list, env_extra: dict | None = None, data: bytes | None = None):
-    proc = subprocess.run(["git", *GIT_OPTS, "-C", root, *args], input=data, capture_output=True,
-                          env=git_env(env_extra), check=False)
+    # Argument list, no shell; the program is "git" on POSIX and an absolute, trusted path on Windows (git_program)
+    proc = subprocess.run([git_program(root), *GIT_OPTS, "-C", root, *args],  # nosec B603 - argument list, no shell  # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit
+                          input=data, capture_output=True, env=git_env(env_extra), check=False)
     return proc.returncode, proc.stdout, proc.stderr
 
 
@@ -328,6 +430,62 @@ def object_bytes(root: str, mode: str, oid: str, env_extra: dict | None = None) 
     return git(root, ["cat-file", "blob", oid], env_extra)
 
 
+def is_link(path: str) -> bool:
+    """A symbolic link, or on Windows any reparse point (a directory junction, which is followed like one, a mount
+    point): core/platform secure_fs.is_link_or_reparse, the one rule review-prepare.py, spec-external-review.py and
+    the dependency audit apply too. False for an entry that cannot be read, as os.path.islink answers."""
+    return platform_module("secure_fs").is_link_or_reparse(path)
+
+
+def index_modes(root: str, paths, env_extra: dict | None = None) -> dict:
+    """{path: mode} of the index entries of `paths` (`git ls-files -s`; a conflicted path keeps the mode of its
+    last stage listed)."""
+    found: dict = {}
+    for part in chunks(sorted(set(paths))):
+        for rec in split_z(git(root, ["ls-files", "-s", "-z", "--", *part], env_extra)):
+            meta, _tab, path = rec.partition("\t")
+            found[path] = meta.split(" ")[0]
+    return found
+
+
+def worktree_mode(st_mode: int, index_mode: str | None, windows: bool) -> str:
+    """The git mode a regular working-tree file is recorded with. POSIX: its executable bit, as git reads it with
+    core.fileMode. Windows has no executable bit (os.stat derives one from the file name's extension), so git's
+    index decides, as git itself does there with core.fileMode false: a 100755 file keeps 100755, a symbolic link
+    checked out as a plain file holding the link text (core.symlinks false) keeps 120000, so the manifest records
+    what a POSIX checkout of the same commit records, and anything else, an untracked file included, is 100644,
+    the mode `git add` gives it there."""
+    if not windows:
+        return "100755" if st_mode & stat.S_IXUSR else "100644"
+    return index_mode if index_mode in ("100644", "100755", "120000") else "100644"
+
+
+def fold_case(rel: str) -> str:
+    """rel with every character that has a one-character upper case replaced by it: NTFS compares names through
+    its upcase table, one character for one, so "ß" stays "ß" (str.upper would make it "SS")."""
+    return "".join(up if len(up) == 1 else ch for ch, up in ((ch, ch.upper()) for ch in rel))
+
+
+def case_collisions(entries) -> list:
+    """Groups of candidate paths present in the candidate (not deleted) that differ only in letter case, each
+    sorted, the groups sorted. A case-only rename is a deletion plus an addition and is not a collision."""
+    groups: dict = {}
+    for entry in entries:
+        if entry["status"] != "deleted":
+            groups.setdefault(fold_case(entry["path"]), []).append(entry["path"])
+    return sorted(sorted(paths) for paths in groups.values() if len(paths) > 1)
+
+
+def refuse_case_collisions(entries, windows: bool) -> None:
+    """On Windows two paths that differ only in letter case cannot both exist in a working tree, so a reviewer
+    there would read one file for both: such a candidate is refused, in every mode. POSIX keeps them."""
+    collisions = case_collisions(entries) if windows else []
+    if collisions:
+        shown = "; ".join(", ".join(group) for group in collisions)
+        raise Failure(EXIT_USAGE, f"the candidate holds paths that differ only in letter case, which cannot coexist "
+                                  f"in a working tree on Windows: {shown}")
+
+
 def check_components(root: str, rel: str, allow_leaf_link: bool) -> None:
     """Refuse a path with '..', an absolute form, or a symlink in a directory component (or the leaf)."""
     parts = rel.split("/")
@@ -337,7 +495,7 @@ def check_components(root: str, rel: str, allow_leaf_link: bool) -> None:
     for i, part in enumerate(parts):
         probe = os.path.join(probe, part)
         last = i == len(parts) - 1
-        if os.path.islink(probe) and not (last and allow_leaf_link):
+        if is_link(probe) and not (last and allow_leaf_link):
             raise Failure(EXIT_USAGE, f"path goes through a symlink, which is never followed: {rel}")
 
 
@@ -352,8 +510,11 @@ def confine(root: str, given: str, label: str, allow_leaf_link: bool = False) ->
     return rel
 
 
-def disk_entry(root: str, rel: str):
-    """(mode, bytes) of a working-tree path, None when it does not exist. Symlinks are read, never followed."""
+def disk_entry(root: str, rel: str, index_mode: str | None = None):
+    """(mode, bytes) of a working-tree path, None when it does not exist. Symlinks are read, never followed. A
+    regular file is opened without following a link (on Windows below root through core/platform safe_open, from
+    the drive root with no reparse point anywhere); its mode is worktree_mode's, which on Windows needs the path's
+    index mode (index_mode, None for an untracked path)."""
     check_components(root, rel, allow_leaf_link=True)
     path = os.path.join(root, rel)
     try:
@@ -366,10 +527,16 @@ def disk_entry(root: str, rel: str):
         return "160000", b""
     if not stat.S_ISREG(st.st_mode):
         raise Failure(EXIT_ERROR, f"{rel} is neither a file, a symlink nor a directory")
-    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
-    with os.fdopen(fd, "rb") as fh:
+    windows = on_windows()
+    if windows:
+        # os.open on Windows has no O_NOFOLLOW: the layer opens it by handles, refusing any reparse point
+        opened = platform_module("safe_open").open_below(root, rel, "rb")
+    else:
+        # A POSIX name may hold a backslash, which safe_open refuses as a separator; O_NOFOLLOW refuses a link
+        opened = os.fdopen(os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | BINARY), "rb")
+    with opened as fh:
         data = fh.read()
-    return ("100755" if st.st_mode & stat.S_IXUSR else "100644"), data
+    return worktree_mode(st.st_mode, index_mode, windows), data
 
 
 def trackable(root: str, rel: str) -> bool:
@@ -396,9 +563,11 @@ class Candidate:
         self._tmp = None
         self._env: dict | None = None
         self._tree: dict = {}  # path: (mode, oid) where bytes come from git objects
+        self._index: dict = {}  # path: index mode, Windows only (index_mode)
         self.to_commit = None
         try:
             getattr(self, "_collect_" + mode.replace("-", "_"))()
+            refuse_case_collisions(self.entries.values(), on_windows())
         except BaseException:
             self.close()
             raise
@@ -415,10 +584,21 @@ class Candidate:
             self._tmp = None
 
     # -- per mode
+    def index_mode(self, rel: str):
+        """The index mode of rel, which a working-tree file's mode comes from on Windows (worktree_mode); None
+        elsewhere, where the file's own executable bit decides and no git call is made."""
+        if not on_windows():
+            return None
+        if rel not in self._index:
+            self._index.update(index_modes(self.root, [rel]))
+        return self._index.get(rel)
+
     def _from_disk(self, paths) -> None:
         base_tree = ls_tree(self.root, self.base, paths)
+        if on_windows():
+            self._index.update(index_modes(self.root, paths))
         for rel in sorted(set(paths)):
-            disk = disk_entry(self.root, rel)
+            disk = disk_entry(self.root, rel, self.index_mode(rel))
             if self.mode == "files" and disk is not None and disk[0] == "160000" and rel not in base_tree:
                 raise Failure(EXIT_USAGE, f"--files takes files, not directories: {rel}")
             if disk is None and rel not in base_tree:
@@ -511,7 +691,7 @@ class Candidate:
     def read(self, rel: str):
         """The candidate bytes of `rel` (a changed path or any other), None when absent in the candidate."""
         if self.mode in ("worktree", "files"):
-            found = disk_entry(self.root, rel)
+            found = disk_entry(self.root, rel, self.index_mode(rel))
             return found[1] if found else None
         if rel in self._tree:
             mode, oid = self._tree[rel]
@@ -527,7 +707,7 @@ class Candidate:
     def read_file(self, rel: str):
         """The candidate bytes of `rel` when it is a regular file there, else None."""
         if self.mode in ("worktree", "files"):
-            found = disk_entry(self.root, rel)
+            found = disk_entry(self.root, rel, self.index_mode(rel))
         elif rel in self._tree:
             mode, oid = self._tree[rel]
             found = (mode, object_bytes(self.root, mode, oid, self._env))
@@ -575,7 +755,7 @@ def plan_entry(cand: Candidate, root: str, given: str, label: str) -> dict:
     rel = confine(root, given, label)
     data = cand.read_file(rel)
     if data is None and cand.mode in ("range", "diff-file") and rel not in cand.entries:
-        found = disk_entry(root, rel)  # a plan or specification that is not committed: the working tree's
+        found = disk_entry(root, rel, cand.index_mode(rel))  # a plan or specification not committed: the work tree's
         data = found[1] if found and found[0] in FILE_MODES else None
     if data is None:
         raise Failure(EXIT_USAGE, f"{label}: {rel} is not a file in the candidate")
@@ -603,9 +783,30 @@ def load_manifest(target: str) -> tuple:
 
 
 def write_new(path: str, data: bytes) -> None:
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    """A new file (O_EXCL, never through a symlink), 0600. On Windows, where a mode is only the read-only flag, the
+    file is created with the owner-only descriptor (core/platform secure_fs create_private_file) rather than left
+    to inherit its directory's entries: a private file there is one whose own descriptor is protected, so it stays
+    the user's alone wherever it is linked or moved, and verify_private accepts it."""
+    if on_windows():
+        with platform_module("secure_fs").create_private_file(path) as fh:
+            fh.write(data)
+        return
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | BINARY, 0o600)
     with os.fdopen(fd, "wb") as fh:
         fh.write(data)
+
+
+def make_dir(path: str) -> None:
+    """A new directory only the user can use: os.mkdir 0700 on POSIX; on Windows created with the owner-only
+    descriptor (core/platform secure_fs make_private_dir), since Python's 0700 there grants SYSTEM and
+    Administrators too and what is created below it would only inherit. Fails if the path exists, as os.mkdir
+    does."""
+    if on_windows():
+        if os.path.lexists(path):
+            raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), path)
+        platform_module("secure_fs").make_private_dir(path)
+    else:
+        os.mkdir(path, 0o700)
 
 
 def inside(path: str, root: str) -> bool:
@@ -680,7 +881,7 @@ def cmd_create(args) -> int:
     summary = f"Review snapshot: {sid[:12]} ({len(changed)} files, policy at {policy_rev[:12]})"
 
     if os.path.lexists(out):
-        if os.path.islink(out) or not os.path.isdir(out):
+        if is_link(out) or not os.path.isdir(out):
             raise Failure(EXIT_ERROR, f"{out} exists and is not a snapshot directory")
         if os.listdir(out):
             try:
@@ -700,16 +901,30 @@ def cmd_create(args) -> int:
             return EXIT_OK
         os.rmdir(out)
     parent = os.path.dirname(out)
-    os.makedirs(parent, mode=0o700, exist_ok=True)
-    tmp = tempfile.mkdtemp(prefix=".snapshot-", dir=parent)
+    if on_windows():
+        # The plugin's own snapshot root is made private, or refused (core/platform secure_fs); a --out parent is
+        # the user's choice of directory, kept as it is. The new snapshot directory gets the owner-only descriptor
+        # at creation, which every file and directory written below it inherits, and is renamed into place.
+        secure = platform_module("secure_fs")
+        if not args.out:
+            secure.make_private_dir(parent)
+        else:
+            os.makedirs(parent, exist_ok=True)
+        tmp = secure.make_private_dir(os.path.join(parent, ".snapshot-" + secrets.token_hex(8)))
+    else:
+        os.makedirs(parent, mode=0o700, exist_ok=True)
+        tmp = tempfile.mkdtemp(prefix=".snapshot-", dir=parent)
+        os.chmod(tmp, 0o700)
     try:
         for rel, data in copies.items():
             target = os.path.join(tmp, "policy", *rel.split("/"))
-            os.makedirs(os.path.dirname(target), mode=0o700, exist_ok=True)
+            if on_windows():
+                platform_module("secure_fs").make_private_dir(os.path.dirname(target))  # each missing level
+            else:
+                os.makedirs(os.path.dirname(target), mode=0o700, exist_ok=True)
             write_new(target, data)
         write_new(os.path.join(tmp, "manifest.json"),
                   (json.dumps(manifest, indent=2, sort_keys=True, ensure_ascii=True) + "\n").encode("ascii"))
-        os.chmod(tmp, 0o700)
         os.rename(tmp, out)
     except BaseException:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -797,7 +1012,7 @@ def read_regular(path: str):
         return None
     if not stat.S_ISREG(st.st_mode):
         raise ValueError(f"{path} is not a regular file")
-    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | BINARY)
     with os.fdopen(fd, "rb") as fh:
         return fh.read()
 
@@ -808,12 +1023,18 @@ def sidecar_record(name: str, sid: str, data: bytes) -> bytes:
 
 
 def write_atomic(directory: str, name: str, data: bytes) -> None:
-    """DIR/name replaced atomically, 0600, never through a symlink."""
-    if os.path.islink(directory):
+    """DIR/name replaced atomically, 0600, never through a symlink. On Windows, where a mode is only the read-only
+    flag, through core/platform secure_fs write_private_atomic: a sibling created with the owner-only descriptor
+    and renamed over the record while DIR, which must be private, is held (write_new says why a descriptor that
+    is only inherited is not enough)."""
+    if is_link(directory):
         raise Failure(EXIT_ERROR, f"{directory} is a symlink")
     target = os.path.join(directory, name)
     if os.path.islink(target) or (os.path.lexists(target) and not os.path.isfile(target)):
         raise Failure(EXIT_ERROR, f"{target} is a symlink or not a regular file")
+    if on_windows():
+        platform_module("secure_fs").write_private_atomic(target, data)
+        return
     fd, tmp = tempfile.mkstemp(dir=directory, prefix=f".{name}-")
     try:
         with os.fdopen(fd, "wb") as fh:
@@ -890,22 +1111,26 @@ def valid_entry_fields(gate) -> bool:
 
 @contextlib.contextmanager
 def gates_lock(directory: str, exclusive: bool):
-    """record-gate holds it exclusively while it writes gates.json and its sidecar; readers take it shared
-    (when it exists: a read-only reader never creates it) so they never see one without the other."""
+    """record-gate holds it while it writes gates.json and its sidecar; readers take it too (when it exists: a
+    read-only reader never creates it) so they never see one without the other. The lock is core/platform
+    locking's exclusive lock on the permanent file .gates.lock (flock on POSIX, msvcrt.locking on Windows): the
+    layer has no shared lock, so readers of one snapshot take turns, which costs them milliseconds. For
+    record-gate a lock file that is a link or not the user's private file is refused (OSError). A POSIX reader
+    that cannot take the lock (a sandbox that denies the read-write open the lock needs, a lock file that is not
+    the user's) reads without it, as it always has: os.replace publishes there atomically, so it sees the old
+    record or the new one. A Windows reader never reads unlocked, since a replace is not documented as atomic
+    there: the error stops it."""
     path = os.path.join(directory, ".gates.lock")
-    fd = None
-    try:
-        if exclusive:
-            fd = os.open(path, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
-        else:
-            with contextlib.suppress(OSError):
-                fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
-        if fd is not None and fcntl:
-            fcntl.flock(fd, fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)
+    if not exclusive and not os.path.lexists(path):
         yield
-    finally:
-        if fd is not None:
-            os.close(fd)
+        return
+    with contextlib.ExitStack() as held:
+        try:
+            held.enter_context(platform_module("locking").exclusive(path))
+        except OSError:
+            if exclusive or on_windows():
+                raise
+        yield
 
 
 def load_gates(directory: str, sid: str) -> GateRecords:
@@ -963,9 +1188,11 @@ def policy_problems(directory: str, manifest: dict) -> list:
         return [("tampered", "policy/ is not a directory: it does not match the manifest")]
     if st is not None:
         for current, dirs, files in os.walk(root, onerror=unreadable.append):
-            rel_dir = os.path.relpath(current, root)
+            # Git form: the manifest records policy paths with "/"; relpath separates with "\" on Windows (src\module)
+            rel_dir = os.path.relpath(current, root).replace(os.sep, "/")
             for name in list(dirs):
-                if os.path.islink(os.path.join(current, name)):
+                # is_link: os.walk follows a Windows directory junction, which is a link to the copy check too
+                if is_link(os.path.join(current, name)):
                     dirs.remove(name)
                     odd.add(name if rel_dir == "." else f"{rel_dir}/{name}")
             for name in files:
@@ -1285,7 +1512,12 @@ ASSET_STAGING_RE = re.compile(r"^asset\.[0-9a-f]{64}(?:\.[A-Za-z0-9]+)?$")
 
 def snapshot_roots() -> set:
     """The directories review snapshots are created in by default (create without --out), as the isolation hook
-    and the gate compute them (core/gate/ifs_paths.py snapshot_roots and state_write_roots)."""
+    and the gate compute them (core/gate/ifs_paths.py snapshot_roots and state_write_roots). On Windows: under
+    $CLAUDE_PLUGIN_DATA when set and under <LocalAppData>\\implement-from-spec (core/platform locations)."""
+    if on_windows():
+        roots = {os.path.join(state_dir(), "review-snapshots"),
+                 os.path.join(platform_module("locations").state_root(), "review-snapshots")}
+        return {os.path.realpath(r) for r in roots}
     xdg = os.environ.get("XDG_STATE_HOME", "").strip()
     roots = {os.path.join(state_dir(), "review-snapshots"),
              os.path.expanduser(os.path.join("~", ".local", "state", "implement-from-spec", "review-snapshots"))}
@@ -1316,8 +1548,9 @@ def credential_source(path: str) -> bool:
 
 def read_source_file(path: str, budget: list) -> bytes:
     """A regular file's bytes, opened without following a symlink and without blocking on a FIFO; budget is
-    [bytes left] and is charged."""
-    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    [bytes left] and is charged. On Windows, where os.open has no O_NOFOLLOW, the caller has refused a link and a
+    junction with lstat (cmd_attach, copy_assembly)."""
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | BINARY)
     with os.fdopen(fd, "rb") as fh:
         if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
             raise Failure(EXIT_ERROR, f"{path} is not a regular file")
@@ -1339,7 +1572,9 @@ def copy_assembly(src: str, dst: str, counts: dict, budget: list, depth: int = 0
         listed = sorted(entries, key=lambda e: e.name)
     for entry in listed:
         source, target = os.path.join(src, entry.name), os.path.join(dst, entry.name)
-        if entry.is_symlink():  # never followed, so never read: skipped before the credential check
+        # Never followed, so never read: skipped before the credential check (is_link also counts a Windows
+        # directory junction, which os.scandir does not report as a symlink).
+        if entry.is_symlink() or is_link(source):
             counts["symlinks"] += 1
             continue
         if credential_source(source) or holds_credentials(source):
@@ -1347,7 +1582,7 @@ def copy_assembly(src: str, dst: str, counts: dict, budget: list, depth: int = 0
         if ASSET_STAGING_RE.match(entry.name):
             counts["assets"] += 1
         elif entry.is_dir(follow_symlinks=False):
-            os.mkdir(target, 0o700)
+            make_dir(target)
             copy_assembly(source, target, counts, budget, depth + 1)
         elif entry.is_file(follow_symlinks=False):
             counts["files"] += 1
@@ -1401,7 +1636,7 @@ def cmd_attach(args) -> int:
         except OSError as exc:
             raise Failure(EXIT_USAGE, f"cannot read {args.source}: {exc.strerror}")
         wanted_dir = kind == "synth"
-        if stat.S_ISLNK(st.st_mode) or (stat.S_ISDIR(st.st_mode) != wanted_dir) or \
+        if stat.S_ISLNK(st.st_mode) or is_link(source) or (stat.S_ISDIR(st.st_mode) != wanted_dir) or \
                 not (stat.S_ISDIR(st.st_mode) or stat.S_ISREG(st.st_mode)):
             raise Failure(EXIT_USAGE, f"{args.source} must be {'a directory' if wanted_dir else 'a regular file'}, "
                                       "not a symlink")
@@ -1410,32 +1645,38 @@ def cmd_attach(args) -> int:
     kind_dir = os.path.join(real, kind)
     target = os.path.join(kind_dir, name)
     counts = {"files": 0, "symlinks": 0, "assets": 0, "special": 0}
-    lock_fd = os.open(os.path.join(real, ".attach.lock"), os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0),
-                      0o600)
-    try:
-        if fcntl:
-            fcntl.flock(lock_fd, fcntl.LOCK_EX)
+    with platform_module("locking").exclusive(os.path.join(real, ".attach.lock")):
         if os.path.lexists(kind_dir):
-            if os.path.islink(kind_dir) or not os.path.isdir(kind_dir):
+            if is_link(kind_dir) or not os.path.isdir(kind_dir):
                 raise Failure(EXIT_ERROR, f"{kind_dir} is a symlink or not a directory; nothing was attached")
         else:
-            os.mkdir(kind_dir, 0o700)
+            make_dir(kind_dir)
         if os.path.lexists(target):
             raise Failure(EXIT_ERROR, f"{args.to} is already attached to snapshot {sid[:12]} and is never replaced: "
                                       "attach the new output under another name and say so in the report")
         if data is not None:
-            fd, tmp = tempfile.mkstemp(dir=kind_dir, prefix=".attach-")
+            if on_windows():
+                tmp = os.path.join(kind_dir, ".attach-" + secrets.token_hex(8))
+            else:
+                fd, tmp = tempfile.mkstemp(dir=kind_dir, prefix=".attach-")
             try:
-                with os.fdopen(fd, "wb") as fh:
-                    fh.write(data)
-                os.chmod(tmp, 0o600)
+                if on_windows():
+                    write_new(tmp, data)  # the owner-only descriptor, which the link below shares
+                else:
+                    with os.fdopen(fd, "wb") as fh:
+                        fh.write(data)
+                    os.chmod(tmp, 0o600)
                 os.link(tmp, target)  # fails if the name exists: write-once even against a racing writer
             finally:
                 with contextlib.suppress(OSError):
                     os.unlink(tmp)
             counts["files"], size = 1, len(data)
         else:
-            tmp = tempfile.mkdtemp(dir=kind_dir, prefix=".attach-")
+            if on_windows():
+                tmp = os.path.join(kind_dir, ".attach-" + secrets.token_hex(8))
+                make_dir(tmp)
+            else:
+                tmp = tempfile.mkdtemp(dir=kind_dir, prefix=".attach-")
             try:
                 copy_assembly(source, tmp, counts, budget)
                 if os.path.lexists(target):
@@ -1445,8 +1686,6 @@ def cmd_attach(args) -> int:
                 shutil.rmtree(tmp, ignore_errors=True)
                 raise
             size = MAX_ATTACH_BYTES - budget[0]
-    finally:
-        os.close(lock_fd)
     skipped = [f"{n} {what} not copied" for what, n in (("asset staging entries", counts["assets"]),
                                                         ("symlinks", counts["symlinks"]),
                                                         ("special files", counts["special"])) if n]

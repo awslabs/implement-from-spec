@@ -60,8 +60,18 @@ is merged only after a maintainer has reviewed every changed line and run all of
   Claude Code session that loads your copy with `claude --plugin-dir <your copy>`
 - **A change to a skill, an agent, the gate or the core:** describe how you exercised it: the skill run, the prompt
   or the command, and what you observed
-- **The plugin's own Python:** Python 3.9 or later, standard library only. Run the tests once, on the most recent
-  stable Python release
+- **The plugin's own Python:** Python 3.9 or later, standard library only. The tests run once, on the newest stable
+  Python 3 release only, on every host. The minimum versions in the README's "Requirements" are what the code is
+  written for; they are not tested one by one, so do not rely on a feature newer than the minimum, and say in the
+  pull request which Python you ran your change on
+- **Line ends:** a new script under `core/` or `skills/` that starts with `#!` needs a `text eol=lf` rule in
+  `core/.gitattributes` or `skills/.gitattributes`. A script checked out with CRLF fails when it is started by its
+  `#!` line, and the maintainers' component check fails a script without such a rule
+- **Code the threat model cites:** `docs/security/threat-model.md` cites code by line, as `path:N` or `path:N-M` in
+  a code span, and a change above a cited line leaves the citation pointing at the wrong line. If you change a file
+  it cites, say so in the pull request, and correct the citations into that file if you can (numbered as
+  `grep -n` numbers lines). The citation check that finds and re-points them is maintainer tooling and is not in
+  the released plugin; a maintainer runs it on the change and reviews every citation it moves or cannot map
 - **Never commit credentials.** The maintainers' checks include a secrets scan; findings at or above MEDIUM fail
   the run
 

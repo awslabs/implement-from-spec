@@ -120,9 +120,10 @@ attributed to a path (an unparseable chunk, a preamble) is withheld. --range tak
 A..B, resolved to commits.
 The review is saved as review.md beside review.prompt.md (the exact prompt), both created new, in a new
 run directory under the review home ($SPEC_REVIEW_HOME, default ~/.local/state/spec-external-review, or
-$XDG_STATE_HOME/spec-external-review), or at --out, which must be a new file under the review home. An
-answer without exactly one VERDICT line with an allowed value and a FINDINGS section is saved as
-review.invalid.md and is not a review. The change and prompt digests are recorded so both review stages
+$XDG_STATE_HOME/spec-external-review; on Windows <LocalAppData>\\spec-external-review; $CLAUDE_PLUGIN_DATA/
+spec-external-review first on both when Claude Code sets it), or at --out, which must be a new file under the
+review home. An answer without exactly one VERDICT line with an allowed value and a FINDINGS section is
+saved as review.invalid.md and is not a review. The change and prompt digests are recorded so both review stages
 can be shown to have seen the same change.
 
 Every outcome prints one status line on stdout, "External review: <state> (<reason>)":
@@ -136,6 +137,9 @@ Every outcome prints one status line on stdout, "External review: <state> (<reas
     70  not run, policy required: the same causes, and the policy says the stage may not be skipped
 With policy required, the status line of a failure (1) or a not-run (70) ends "required by policy"; an
 unexpected error before the settings are read counts as required.
+Warnings (Windows; POSIX reports none): when the AWS CLI run's process teardown could not end or check every process
+of its tree, a line "Warning: <tool>: not every process of the run could be ended or checked: <what>" comes right
+before the status line, and the same goes to stderr as it happens. A warning changes no state or exit status.
 """
 from __future__ import annotations
 
@@ -145,6 +149,7 @@ import glob
 import hashlib
 import importlib.util
 import json
+import ntpath
 import os
 import re
 import secrets
@@ -161,11 +166,6 @@ import traceback
 SCRIPTS_DIR = os.path.dirname(os.path.realpath(__file__))
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(SCRIPTS_DIR))
 SKILLS_ROOT = os.path.realpath(os.environ.get("SPEC_REVIEW_FOCUS_ROOT") or os.path.join(PLUGIN_ROOT, "skills"))
-# Run directories and --out files live here, outside every project, so a review never dirties a work tree:
-# the plugin's data directory when Claude Code provides it, else the XDG state directory.
-REVIEW_HOME = os.path.realpath(os.path.expanduser(os.environ.get("SPEC_REVIEW_HOME") or os.path.join(
-    os.environ.get("CLAUDE_PLUGIN_DATA") or os.environ.get("XDG_STATE_HOME") or "~/.local/state",
-    "spec-external-review")))
 # The GPT wrapper bundled with the plugin, used for bedrock-gpt with api-key authentication. It sits next to
 # this script, not in the plugin's bin/: Claude Code puts bin/ on the Bash tool's PATH while the plugin is
 # enabled, and the wrapper sends whatever it is given with none of the filters below (threat model G4).
@@ -217,6 +217,12 @@ MANAGED_DIR = os.environ.get("SPEC_REVIEW_MANAGED_DIR") or (
 # Bedrock bearer credentials: Claude Code's own (AWS_BEARER_TOKEN_BEDROCK) and look-alikes. Never passed to a
 # reviewer; the api-key reviewer gets its own variable back explicitly.
 API_KEY_VAR = "IMPLEMENT_FROM_SPEC_BEDROCK_API_KEY"  # pragma: allowlist secret - the variable's name, not a key
+# What an API key may hold to go into an Authorization header: visible ASCII, no space (call_responses).
+API_KEY_RE = re.compile(r"[!-~]+")
+# The refusal of commands.argv for a batch launcher names the refused argument, which can be a credential: it is
+# replaced by this fixed text, with the rule and the argument's position (batch_refusal), never by the exception's.
+BATCH_REFUSED = ("{} holds a character cmd.exe interprets (one of % ! ^ & | < > \" or a control character) or a "
+                 "NUL; a .cmd or .bat program gets only plain arguments")
 BEARER_RE = re.compile(r"^(AWS_BEARER_TOKEN(_.*)?|AWS_BEDROCK_API_KEY|BEDROCK_API_KEY|"
                        + API_KEY_VAR + r")$", re.I)
 # Test knobs of the plugin's own scripts: the wrapper's stub (answers from a file instead of Bedrock) and
@@ -279,6 +285,21 @@ def secret_kind(text: str) -> str | None:
     return None
 
 
+def _source_spec(name: str, path: str):
+    """The import spec of the plugin's file `path` as module `name`, with a loader that compiles the source and never
+    reads or writes bytecode: no .pyc file, a planted one included, can stand in for the plugin's code, and no
+    __pycache__ is written into the plugin's directory, which is read-only content once installed. A file that cannot
+    be read raises OSError, and one that does not compile SyntaxError, from exec_module, as the standard file loader
+    does. Identical in every script of this directory that loads a sibling by path."""
+    import importlib.machinery
+
+    class SourceOnly(importlib.machinery.SourceFileLoader):
+        def get_code(self, fullname):
+            return self.source_to_code(self.get_data(self.path), self.path)
+
+    return importlib.util.spec_from_loader(name, SourceOnly(name, path))
+
+
 SIBLINGS: dict = {}
 
 
@@ -289,20 +310,36 @@ def load_sibling(filename: str, module_name: str):
     siblings the same way."""
     if filename not in SIBLINGS:
         path = os.path.join(SCRIPTS_DIR, filename)
-        spec = importlib.util.spec_from_file_location(module_name, path)
-        if spec is None or spec.loader is None:
-            raise ImportError(f"cannot load {path}")
+        spec = _source_spec(module_name, path)
         module = importlib.util.module_from_spec(spec)
-        # No __pycache__ in the plugin's directory: an installed plugin is read-only content.
-        previous, sys.dont_write_bytecode = sys.dont_write_bytecode, True
         try:
             spec.loader.exec_module(module)
         except (OSError, SyntaxError) as exc:
             raise ImportError(f"cannot load the sibling script {path}: {exc}") from exc
-        finally:
-            sys.dont_write_bytecode = previous
         SIBLINGS[filename] = module
     return SIBLINGS[filename]
+
+
+def platform_module(concern: str | None = None):
+    """core/platform or one of its public modules, through review-snapshot.py (platform_module), which loads the
+    layer once per process for every script of this directory."""
+    return load_sibling("review-snapshot.py", "ifs_review_snapshot").platform_module(concern)
+
+
+def on_windows() -> bool:
+    """Native Windows, decided as core/platform decides it (sys.platform, never an environment variable), without
+    loading the layer: a broken install still reaches its status line."""
+    return sys.platform == "win32"
+
+
+def review_home() -> str:
+    """Run directories and --out files live here, outside every project, so a review never dirties a work tree:
+    $SPEC_REVIEW_HOME (the self-test's), else core/platform locations.review_root(): the plugin's data directory
+    when Claude Code provides it, else on POSIX the XDG state directory (~/.local/state without it), on Windows
+    the user's local application data folder. Computed when needed, so a missing sibling or platform layer fails
+    as a status line, not at import."""
+    given = os.environ.get("SPEC_REVIEW_HOME")
+    return os.path.realpath(os.path.expanduser(given or platform_module("locations").review_root()))
 
 
 PROMPT = """You are an independent senior reviewer. The change below was written by another AI model in a
@@ -395,8 +432,21 @@ def fail(code: int, message: str) -> None:
 
 
 def git(root: str, *args: str) -> tuple[int, str]:
-    proc = subprocess.run(["git", "-C", root, *args], capture_output=True, text=True, check=False)
-    return proc.returncode, proc.stdout
+    """git -C root <args>. POSIX: "git" from PATH, output in the locale's encoding, as before. Windows: the absolute,
+    trusted git review-snapshot.py resolves (never one in the working directory or the repository), output decoded
+    as UTF-8 with invalid bytes replaced, whatever the console code page."""
+    if not on_windows():
+        proc = subprocess.run(["git", "-C", root, *args], capture_output=True, text=True, check=False)  # nosec B603 - argument list, "git" from PATH, no shell
+        return proc.returncode, proc.stdout
+    program = load_sibling("review-snapshot.py", "ifs_review_snapshot").git_program(root)
+    proc = subprocess.run([program, "-C", root, *args], capture_output=True, check=False)  # nosec B603 - argument list, trusted git, no shell  # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit
+    return proc.returncode, proc.stdout.decode("utf-8", errors="replace")
+
+
+def is_link(path: str) -> bool:
+    """A symbolic link, or on Windows any reparse point (a directory junction, which is followed like one, a mount
+    point): core/platform secure_fs.is_link_or_reparse, review-snapshot.py's is_link rule."""
+    return platform_module("secure_fs").is_link_or_reparse(path)
 
 
 def no_symlink_components(path: str, stop: str, label: str) -> None:
@@ -405,7 +455,7 @@ def no_symlink_components(path: str, stop: str, label: str) -> None:
     probe = stop
     for part in rel.split(os.sep):
         probe = os.path.join(probe, part)
-        if os.path.islink(probe):
+        if is_link(probe):
             fail(64, f"{label} goes through a symlink, which is never followed: {path}")
 
 
@@ -420,6 +470,10 @@ def confine(root: str, given: str, label: str, where: str = "the repository") ->
 
 
 def skip_reason(rel: str) -> str | None:
+    # The patterns are written with "/", git's separator; a --files path comes from confine in the host's own
+    # spelling, so on Windows .kube\config is matched as .kube/config (other spellings of one name, a trailing
+    # dot, a stream or a short name, are refused by the platform layer's open on Windows).
+    rel = rel.replace(os.sep, "/")
     if SENSITIVE_RE.search(rel):
         return "sensitive file, never sent"
     if EXCLUDE_RE.search(rel):
@@ -473,10 +527,16 @@ def file_block(root: str, rel: str, required: bool) -> str:
     if st.st_size > MAX_FILE_BYTES:
         return skip(f"{st.st_size} bytes, over the {MAX_FILE_BYTES}-byte per-file limit")
     try:
-        # Should the path be replaced after the lstat: O_NONBLOCK keeps the open of a FIFO from waiting for a
-        # writer (the fstat then refuses it), and O_NOFOLLOW refuses a symlink.
-        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
-        with os.fdopen(fd, "rb") as fh:
+        if on_windows():
+            # os.open there has no O_NOFOLLOW: core/platform opens the file by handles from the drive root down,
+            # refusing any reparse point (a link swapped in after the lstat) and anything but a regular file.
+            opened = platform_module("safe_open").open_below(root, rel.replace(os.sep, "/"), "rb")
+        else:
+            # Should the path be replaced after the lstat: O_NONBLOCK keeps the open of a FIFO from waiting for a
+            # writer (the fstat then refuses it), and O_NOFOLLOW refuses a symlink.
+            opened = os.fdopen(os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) |
+                                       getattr(os, "O_NONBLOCK", 0)), "rb")
+        with opened as fh:
             mode = os.fstat(fh.fileno()).st_mode
             data = fh.read(MAX_FILE_BYTES + 1) if stat.S_ISREG(mode) else None
     except OSError as exc:
@@ -714,6 +774,14 @@ def snapshot_bases() -> list:
     ~/.local/state/implement-from-spec. base is the directory the environment names (HOME, XDG_STATE_HOME or
     CLAUDE_PLUGIN_DATA, none of which a repository's settings can set) as spelled, parts the components below
     it, every one of which must be a real directory (no symlink)."""
+    if on_windows():
+        # <LocalAppData>\\implement-from-spec (core/platform locations, from the known folder) and
+        # $CLAUDE_PLUGIN_DATA, as review-snapshot.py's state_dir chooses there.
+        state = platform_module("locations").state_root()
+        bases = [(os.path.dirname(state), [os.path.basename(state), "review-snapshots"])]
+        if os.environ.get("CLAUDE_PLUGIN_DATA", "").strip():
+            bases.append((os.path.expanduser(os.environ["CLAUDE_PLUGIN_DATA"].strip()), ["review-snapshots"]))
+        return [(os.path.abspath(base), parts) for base, parts in bases]
     bases = [(os.path.expanduser("~"), [".local", "state", "implement-from-spec", "review-snapshots"])]
     if os.environ.get("XDG_STATE_HOME", "").strip():
         bases.append((os.path.expanduser(os.environ["XDG_STATE_HOME"].strip()),
@@ -732,7 +800,8 @@ FILE_OPEN = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK
 
 class PolicySnapshot:
     """The --policy-dir snapshot: path (absolute, as spelled), shown (its real path), fd (a descriptor of its
-    policy/ directory, reached from the snapshot home's base with no symlink followed), manifest, and files
+    policy/ directory, reached from the snapshot home's base with no symlink followed; None on Windows, where the
+    files are read by path through core/platform safe_open instead: windows_policy_root), manifest, and files
     ({policy path: sha256 or None}, what review-snapshot.py recorded)."""
 
     def __init__(self, path: str, shown: str, fd: int, manifest: dict, files: dict) -> None:
@@ -787,6 +856,71 @@ def read_at(dir_fd: int, name: str) -> bytes:
         return fh.read(MAX_FILE_BYTES + 1)
 
 
+def parse_snapshot_manifest(data: bytes) -> tuple:
+    """(manifest, files, repo, id) of a snapshot's manifest.json bytes; raises ValueError, KeyError or TypeError."""
+    if len(data) > MAX_FILE_BYTES:
+        raise ValueError("over the per-file limit")
+    manifest = json.loads(data.decode("utf-8"))
+    files = {str(f["path"]): (None if f["sha256"] is None else str(f["sha256"])) for f in manifest["policy"]["files"]}
+    return manifest, files, os.path.realpath(str(manifest["repo"])), str(manifest["id"])
+
+
+def check_snapshot_identity(repo: str, ident: str, repo_root: str, sid12: str, given: str) -> None:
+    if repo != repo_root or not SNAPSHOT_ID_RE.match(ident) or not ident.startswith(sid12):
+        fail(64, f"--policy-dir belongs to a snapshot of another repository or another id ({repo}, id "
+                 f"{ident[:80]!r}): {given}")
+
+
+def windows_component_problem(path: str) -> str | None:
+    """Why the directory component `path` is refused on Windows (as why_refused words it), or None: it must exist,
+    be a directory and be no reparse point of any kind (a symbolic link, a junction, a mount point)."""
+    try:
+        st = os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return f"is not a directory: {path} does not exist"
+    except OSError as exc:
+        return f": {path} cannot be checked ({exc.strerror or type(exc).__name__})"
+    if platform_module("secure_fs").stat_is_link_or_reparse(st):
+        return f"is or goes through a symlink, which is never followed: {path}"
+    if not stat.S_ISDIR(st.st_mode):
+        return f"is not a directory: {path} is not one"
+    return None
+
+
+def windows_read_below(directory: str, rel: str) -> bytes:
+    """The bytes (at most MAX_FILE_BYTES + 1) of the regular file directory/rel ("/"-separated) on Windows, read
+    through core/platform safe_open: every directory from the drive root down is held as a handle that does not
+    follow a reparse point, and any reparse point refuses (ValueError "symlink, not followed"), so a component
+    swapped after windows_component_problem is not followed either. Raises OSError or ValueError."""
+    safe_open = platform_module("safe_open")
+    try:
+        with safe_open.open_below(directory, rel, "rb") as fh:
+            return fh.read(MAX_FILE_BYTES + 1)
+    except platform_module().Refused as exc:
+        raise ValueError(f"symlink, not followed or not a regular file ({exc})") from exc
+
+
+def windows_policy_root(path: str, base: str, parts: list, sid12: str, repo_root: str, given: str):
+    """policy_root on Windows, where os.open has neither dir_fd nor O_NOFOLLOW and os.fwalk does not exist: each
+    component from the base down (the home's, <id12>, policy) is checked to be a directory and no reparse point,
+    and every file under it is later read through windows_read_below, which refuses a reparse point anywhere on its
+    path at the time of the read."""
+    probe = base
+    for part in parts + [sid12, "policy"]:
+        probe = os.path.join(probe, part)
+        why = windows_component_problem(probe)
+        if why:
+            fail(64, f"--policy-dir {why}")
+    snapshot = os.path.join(base, *parts, sid12)
+    try:
+        manifest, files, repo, ident = parse_snapshot_manifest(windows_read_below(snapshot, "manifest.json"))
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        fail(64, f"--policy-dir: the snapshot's manifest.json cannot be read ({type(exc).__name__}: {exc}): "
+                 f"{os.path.join(snapshot, 'manifest.json')}")
+    check_snapshot_identity(repo, ident, repo_root, sid12, given)
+    return PolicySnapshot(path, os.path.realpath(path), None, manifest, files)
+
+
 def policy_root(given: str, repo_root: str) -> PolicySnapshot:
     """The --policy-dir snapshot. --policy-dir must be exactly <home>/<id12>/policy for one of the snapshot
     homes (snapshot_bases) as spelled, <id12> twelve lowercase hex characters (the form review-snapshot.py names
@@ -813,6 +947,8 @@ def policy_root(given: str, repo_root: str) -> PolicySnapshot:
     if not SNAPSHOT_DIR_RE.match(sid12):
         fail(64, f"--policy-dir: the snapshot directory {sid12!r} is not named by a snapshot id (12 lowercase "
                  f"hexadecimal characters): {given}")
+    if on_windows():
+        return windows_policy_root(path, base, parts, sid12, repo_root, given)
     try:
         fd = os.open(base, DIR_OPEN)
     except OSError:
@@ -827,23 +963,18 @@ def policy_root(given: str, repo_root: str) -> PolicySnapshot:
         policy_fd = open_dir_at(fd, "policy", os.path.join(probe, "policy"))
         manifest_path = os.path.join(probe, "manifest.json")
         try:
-            data = read_at(fd, "manifest.json")
-            if len(data) > MAX_FILE_BYTES:
-                raise ValueError("over the per-file limit")
-            manifest = json.loads(data.decode("utf-8"))
-            files = {str(f["path"]): (None if f["sha256"] is None else str(f["sha256"]))
-                     for f in manifest["policy"]["files"]}
-            repo, ident = os.path.realpath(str(manifest["repo"])), str(manifest["id"])
+            manifest, files, repo, ident = parse_snapshot_manifest(read_at(fd, "manifest.json"))
         except (OSError, ValueError, KeyError, TypeError) as exc:
             os.close(policy_fd)
             fail(64, f"--policy-dir: the snapshot's manifest.json cannot be read ({type(exc).__name__}: {exc}): "
                      f"{manifest_path}")
     finally:
         os.close(fd)
-    if repo != repo_root or not SNAPSHOT_ID_RE.match(ident) or not ident.startswith(sid12):
+    try:
+        check_snapshot_identity(repo, ident, repo_root, sid12, given)
+    except SystemExit:
         os.close(policy_fd)
-        fail(64, f"--policy-dir belongs to a snapshot of another repository or another id ({repo}, id "
-                 f"{ident[:80]!r}): {given}")
+        raise
     return PolicySnapshot(path, os.path.realpath(path), policy_fd, manifest, files)
 
 
@@ -855,6 +986,8 @@ def policy_files(snap: PolicySnapshot) -> list:
         fail(64, f"--policy-dir cannot be listed in full ({exc.strerror or type(exc).__name__}: "
                  f"{exc.filename or snap.shown})")
 
+    if snap.fd is None:
+        return windows_policy_files(snap.path, "", unlistable)
     found = []
     for current, dirs, files, dir_fd in os.fwalk(".", dir_fd=snap.fd, follow_symlinks=False, onerror=unlistable):
         for name in sorted(dirs + files):
@@ -866,12 +999,54 @@ def policy_files(snap: PolicySnapshot) -> list:
     return sorted(found, key=lambda rel: (rel.count(os.sep), rel))
 
 
+def windows_policy_files(directory: str, rel: str, unlistable) -> list:
+    """policy_files on Windows: the policy directory listed with os.scandir, no entry followed; an entry that is a
+    symbolic link, a junction or any other reparse point stops the run. Paths are "/"-separated, as the manifest
+    records them, in the same order as on POSIX (the top level first), sorted once here over the whole walk."""
+    found: list = []
+    windows_policy_walk(directory, rel, unlistable, found)
+    return sorted(found, key=lambda r: (r.count("/"), r))
+
+
+def windows_policy_walk(directory: str, rel: str, unlistable, found: list) -> None:
+    """windows_policy_files' walk: the policy files of `directory` and below appended to found, entries in name order
+    at every level and depth first, so the first entry refused is the same one on every run."""
+    try:
+        with os.scandir(directory) as listing:
+            entries = sorted(listing, key=lambda e: e.name)
+    except OSError as exc:
+        unlistable(exc)
+    secure_fs, subdirs = platform_module("secure_fs"), []
+    for entry in entries:
+        shown = f"{rel}/{entry.name}" if rel else entry.name
+        # DirEntry.stat(follow_symlinks=False) is the lstat of the entry, cached from the listing on Windows.
+        if secure_fs.stat_is_link_or_reparse(entry.stat(follow_symlinks=False)):
+            fail(64, f"--policy-dir holds a symlink, which is never followed: {shown}")
+        if entry.is_dir(follow_symlinks=False):
+            subdirs.append((entry.path, shown))
+    names = {e.name for e in entries if e.is_file(follow_symlinks=False)}
+    found += [f"{rel}/{n}" if rel else n for n in POLICY_NAMES if n in names]
+    for path, shown in subdirs:
+        windows_policy_walk(path, shown, unlistable, found)
+
+
 def read_policy_file(snap: PolicySnapshot, rel: str) -> bytes:
     """The bytes of one policy file, read once: every directory from policy/ down opened with O_NOFOLLOW
     through the descriptor of the one above it, the file itself through read_at. The same bytes are hashed
     and sent (policy_rules), so nothing can be swapped in between the check and the prompt. Stops the run
-    (exit 64) when the file cannot be read in full."""
-    parts = rel.split(os.sep)
+    (exit 64) when the file cannot be read in full. rel is "/"-separated. On Windows (snap.fd None) the file is
+    read through windows_read_below, which holds the same property with handles."""
+    if snap.fd is None:
+        try:
+            return windows_read_below(snap.path, rel)
+        except (FileNotFoundError, NotADirectoryError):
+            fail(64, f"--policy-dir: {rel} is required but cannot be sent (missing: removed from the policy "
+                     "directory after the snapshot was made)")
+        except OSError as exc:
+            fail(64, f"--policy-dir: {rel} is required but cannot be sent ({unreadable(exc)})")
+        except ValueError as exc:
+            fail(64, f"--policy-dir: {rel} is required but cannot be sent ({exc})")
+    parts = rel.split("/")
     fd, opened = snap.fd, []
     try:
         for i, part in enumerate(parts[:-1]):
@@ -898,7 +1073,9 @@ def policy_rules(snap: PolicySnapshot, rules_files: list, default_selection: boo
     after the snapshot was made stops the run, and the prompt holds exactly the bytes that were checked. With
     the default selection (no --rules) every file the manifest records with a digest must also be there: a
     recorded policy file deleted from policy/ stops the run instead of silently dropping out of the review.
-    (The manifest lies beside the copies, so this detects a change, it does not authenticate one: TM-58.)"""
+    (The manifest lies beside the copies, so this detects a change, it does not authenticate one: TM-58.)
+    Paths are compared "/"-separated, as the manifest records them (--rules paths on Windows use "\\")."""
+    rules_files = [rel.replace(os.sep, "/") for rel in rules_files]
     if default_selection:
         missing = sorted(p for p, digest in snap.files.items() if digest is not None and p not in rules_files)
         if missing:
@@ -923,14 +1100,14 @@ def policy_rules(snap: PolicySnapshot, rules_files: list, default_selection: boo
 
 def check_binding(snap: PolicySnapshot, root: str, args: argparse.Namespace, changed: list) -> None:
     """That the --policy-dir snapshot is one of the change this run reviews, so an older snapshot of the same
-    repository, with the policy of another base or of fewer directories, is refused (PR 1 fix round 3):
+    repository, with the policy of another base or of fewer directories, is refused:
       - its policy is at its base (policy.revision = base: review-prepare.py never passes --policy-rev);
       - --range A..B: a range snapshot of the same two commits; the default --base REV: a working-tree snapshot
         with that base commit; --diff-file F: a diff-file snapshot whose diff has the sha256 of the bytes read
         from F. --files (a fix round reviews its delta paths with the round's snapshot, of any mode): the base
         is not an argument of this mode, so the snapshot is bound by --snapshot-id instead, which is required
         here and must be the manifest's id, and its base must be an ancestor of HEAD (git merge-base
-        --is-ancestor), so the fix sits on the reviewed base (fix round 4);
+        --is-ancestor), so the fix sits on the reviewed base;
       - --snapshot-id, in any mode where it is given, equals the manifest's id;
       - in every mode, each CLAUDE.md, AGENTS.md and REVIEW.md that applies to a changed path (at the root and in
         every parent directory, review-snapshot.py's policy_paths) and exists at the policy revision is one the
@@ -959,7 +1136,7 @@ def check_binding(snap: PolicySnapshot, root: str, args: argparse.Namespace, cha
     elif args.files:
         # A fix round's delta: the base is not an argument of this mode, so the snapshot is bound by its id
         # (--snapshot-id, the round's own, which review-prepare.py writes into the runner's command) and must
-        # sit under the change: its base an ancestor of HEAD (PR 1 fix round 4, defect 1).
+        # sit under the change: its base an ancestor of HEAD.
         if not args.snapshot_id:
             fail(64, "--policy-dir with --files needs --snapshot-id, the full id of the review round's snapshot "
                      "(the --snapshot-id of the command in that snapshot's briefs/external-review.md)")
@@ -992,14 +1169,32 @@ def check_binding(snap: PolicySnapshot, root: str, args: argparse.Namespace, cha
                      "another change")
 
 
+def check_review_home(home: str) -> None:
+    """The review home, created private when missing (core/platform secure_fs.make_private_dir: 0700 on POSIX; on
+    Windows owned by the user with the owner-only descriptor given at creation). An existing one must be the user's
+    own directory, never a link (nor a junction) or someone else's: the records saved there are the evidence of a
+    review stage. On Windows it must also be private (make_private_dir refuses one open to others); on POSIX an
+    existing home keeps its mode, as it always has, and the run directory below it is 0700."""
+    if on_windows() or not os.path.lexists(home):
+        platform_module("secure_fs").make_private_dir(home)
+        return
+    if is_link(home) or not os.path.isdir(home):
+        raise platform_module().Refused(f"{home} is a link or not a directory")
+    if not platform_module("ownership").owned_by_me(home):
+        raise platform_module().Refused(f"{home} belongs to another user")
+
+
 def new_run_dir(root: str) -> str:
+    """A new private run directory under the review home (check_review_home)."""
     label = re.sub(r"[^a-z0-9-]+", "-", os.path.basename(root).lower()).strip("-")[:30] or "repo"
-    run = os.path.join(REVIEW_HOME, f"{datetime.datetime.now():%Y%m%d-%H%M%S}-{label}-{secrets.token_hex(3)}")
+    home = review_home()
+    run = os.path.join(home, f"{datetime.datetime.now():%Y%m%d-%H%M%S}-{label}-{secrets.token_hex(3)}")
+    secure_fs = platform_module("secure_fs")
     try:
-        # makedirs applies its mode only to the leaf, so the review home is created 0700 explicitly (an
-        # existing directory keeps its mode); the run directory is 0700 and every saved file 0600.
-        os.makedirs(REVIEW_HOME, mode=0o700, exist_ok=True)
-        os.makedirs(run, mode=0o700)
+        check_review_home(home)
+        if os.path.lexists(run):
+            raise FileExistsError(f"{run} exists")
+        secure_fs.make_private_dir(run)
     except OSError as exc:
         fail(1, f"could not create a run directory {run}: {exc}")
     return run
@@ -1007,7 +1202,7 @@ def new_run_dir(root: str) -> str:
 
 def check_out(out: str) -> str:
     """--out must be a new file under the review home, reached through no symlink."""
-    tmp_root = REVIEW_HOME
+    tmp_root = review_home()
     out_abs = os.path.abspath(out)
     if not out_abs.startswith(tmp_root + os.sep) or out_abs.endswith(".prompt.md"):
         fail(64, f"--out must be a new file under {tmp_root} and not end in .prompt.md: {out}")
@@ -1019,10 +1214,10 @@ def check_out(out: str) -> str:
 
 
 def write_new(path: str, text: str) -> None:
-    """Create a file that must not exist yet; never follows a symlink."""
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        fh.write(text)
+    """Create a private file that must not exist yet (core/platform secure_fs.create_private_file: exclusive, never
+    through a symlink, 0600 or the owner-only descriptor), as UTF-8 with LF line ends on every host."""
+    with platform_module("secure_fs").create_private_file(path) as fh:
+        fh.write(text.encode("utf-8"))
 
 
 # ---------------------------------------------------------------- configuration
@@ -1051,11 +1246,27 @@ class Config:
         return f"bedrock-gpt, api-key, {self['external_review_region']}, {self['external_review_model']}"
 
 
+def command_words(command: str) -> list:
+    """The reviewer command as an argument array: a JSON array of non-empty strings on any host, else (POSIX only)
+    a shell-style line split by shlex, as before. On Windows the JSON array is the only form: shlex reads a
+    backslash as an escape, so C:\\Tools\\reviewer.exe would lose its separators. Raises ValueError."""
+    text = command.strip()
+    if text.startswith("["):
+        words = json.loads(text)
+        if not isinstance(words, list) or not words or not all(isinstance(w, str) and w for w in words):
+            raise ValueError("the JSON form is an array of non-empty strings")
+        return words
+    if on_windows():
+        raise ValueError('on Windows external_review_command is a JSON array of strings, '
+                         'such as ["C:\\\\Tools\\\\reviewer.exe", "--model", "x"]')
+    return shlex.split(command)
+
+
 def redacted_command(command: str) -> str:
     """The reviewer command as printed and saved: its program and the number of its arguments, never the
     arguments themselves, which may carry a credential."""
     try:
-        argv = shlex.split(command)
+        argv = command_words(command)
     except ValueError:
         return "`(a command that cannot be split)`"
     if not argv:
@@ -1176,7 +1387,7 @@ def resolve_config(args: argparse.Namespace) -> Config:
             cfg.problems.append("external_review = command but external_review_command is empty")
         else:
             try:
-                shlex.split(cfg["external_review_command"])
+                command_words(cfg["external_review_command"])
             except ValueError as exc:
                 cfg.problems.append(f"external_review_command cannot be split into arguments: {exc}")
         return cfg
@@ -1211,8 +1422,28 @@ def show_config(cfg: Config) -> int:
 
 
 # ---------------------------------------------------------------- outcomes
+# What a reviewer run's process teardown could not end or check (process.Outcome.leftover; the AWS CLI on Windows,
+# POSIX reports none), one sentence per run worded by process.leftover_warning. Shown as "Warning:" lines just
+# before the status line, which stays the last line of stdout, and on stderr as it happens: never a state of its own.
+WARNINGS: list = []
+
+
+def record_leftover(tool: str, outcome) -> None:
+    """Adds the outcome's leftover to WARNINGS and standard error (process.report_leftover, the one reporter). The
+    reporter is taken from the layer review-snapshot.py loaded, not through platform_module, so a test that
+    models process.run for this script (a stand-in process module) still reports through the real wording."""
+    snapshot = load_sibling("review-snapshot.py", "ifs_review_snapshot")
+    snapshot.platform_module("process").report_leftover("spec-external-review", WARNINGS, tool, outcome)
+
+
+def print_warnings() -> None:
+    for warning in WARNINGS:
+        print(f"Warning: {escaped(warning)}")
+
+
 def report(state: str, reason: str, cfg: Config) -> None:
     tail = "; required by policy" if cfg["external_review_policy"] == "required" and state != "passed" else ""
+    print_warnings()
     print(f"External review: {state} ({escaped(reason)}){tail}")
 
 
@@ -1239,10 +1470,15 @@ def child_env(keep_api_key: bool = False, drop_static: bool = False) -> dict:
 
 
 def run_reviewer(argv: list, prompt, env: dict, cfg: Config) -> subprocess.CompletedProcess:
+    """A POSIX reviewer that reads the prompt on standard input (bedrock-gpt, the configured command, the AWS CLI with
+    an empty input), through subprocess with pipes and the locale's encoding, as before; on a timeout it ends the
+    child, not what the child started. On Windows every reviewer the script starts runs through core/platform
+    process.run instead (run_tool), whose Job object ends the whole tree. The reviewers' one subprocess call, so the
+    one place its scanner rule is waived."""
     try:
         # Argument array of a resolved program (aws, bedrock-gpt or the vetted command), no shell to inject into
         # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit
-        return subprocess.run(argv, input=prompt, capture_output=True, text=True, env=env,
+        return subprocess.run(argv, input=prompt, capture_output=True, text=True, env=env,  # nosec B603 - no shell
                               timeout=CALL_TIMEOUT_S, check=False)
     except (FileNotFoundError, PermissionError):
         not_run(cfg, f"`{argv[0]}` was not found or is not executable")
@@ -1251,28 +1487,129 @@ def run_reviewer(argv: list, prompt, env: dict, cfg: Config) -> subprocess.Compl
     raise AssertionError("unreachable")
 
 
-def call_converse(prompt: str, cfg: Config) -> str:
+def batch_refusal(program: str, args: list) -> str:
+    """Why commands.argv refused a batch program's command line, worded without any of its values: the position of
+    the first argument holding a character cmd.exe interprets or a NUL (BATCH_UNSAFE), else its program path."""
+    unsafe = platform_module("commands").BATCH_UNSAFE | {"\0"}
+    for number, arg in enumerate(args, 1):
+        if not isinstance(arg, str) or set(arg) & unsafe:
+            return BATCH_REFUSED.format(f"argument {number}")
+    return BATCH_REFUSED.format("its program path" if set(program) & unsafe else "an argument")
+
+
+def run_command_reviewer(argv: list, prompt: str, env: dict, cfg: Config) -> subprocess.CompletedProcess:
+    """The configured reviewer command (call_command). POSIX: run_reviewer with pipes, as before. Windows: through
+    core/platform process.run (run_tool), so the reviewer and everything it starts run in the layer's Job object and
+    end together at the time limit; the prompt is a private file the reviewer reads as its standard input
+    (stdin_path) and the answer and errors go to two private files, never to pipes a process it leaves running could
+    hold open. A .cmd or .bat program starts through cmd.exe named by its absolute path in the system directory, as
+    `cmd.exe /d /s /c` (process.batch_command, TM-101), never through the caller's ComSpec or the registry's
+    AutoRun commands. Text: UTF-8, invalid bytes replaced, whatever the console code page."""
+    if not on_windows():
+        return run_reviewer(argv, prompt, env, cfg)
+    work = private_work_dir()
+    try:
+        given = os.path.join(work, "prompt")
+        write_new(given, prompt)
+        return run_tool(argv, env, cfg, work, stdin_path=given)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def path_dirs(path_value) -> list:
+    """PATH's absolute entries in order, unquoted (core/platform commands.path_entries); commands.resolve searches
+    only absolute directories, so a relative entry is left out here rather than skipped there."""
+    return platform_module("commands").path_entries(path_value)[0]
+
+
+def run_tool(argv: list, env: dict, cfg: Config, work: str, stdin_path: str | None = None) \
+        -> subprocess.CompletedProcess:
+    """A reviewer on Windows (the AWS CLI, the configured command), through core/platform process.run: an argument
+    list with an absolute program, the given environment, the call's time limit, standard input from stdin_path
+    (the configured command's prompt file; the null device when None), and its output in two private files in the
+    private directory work; the whole process tree ends at the limit (its Job object), and what its teardown left is
+    a warning (record_leftover). A program that does not start is not run; one over the time or output limit
+    failed."""
+    process, secure_fs = platform_module("process"), platform_module("secure_fs")
+    paths = [os.path.join(work, part) for part in ("stdout", "stderr")]
+    for path in paths:
+        secure_fs.create_private_file(path).close()
+    # ntpath: this path runs on Windows only, and so splits a Windows path the same on every test host.
+    name = ntpath.basename(argv[0])
+    try:
+        outcome = process.run(argv, None, env, CALL_TIMEOUT_S, stdout_path=paths[0], stderr_path=paths[1],
+                              stdin_path=stdin_path)
+    except OSError as exc:
+        not_run(cfg, f"`{name}` did not start: {exc}")
+    record_leftover(name, outcome)  # before the outcome is judged, so a failure reports it too
+    if outcome.status == "time limit":
+        failed(cfg, f"`{name}` did not answer within {CALL_TIMEOUT_S} s")
+    if outcome.status != "exited":
+        failed(cfg, f"`{name}` wrote more than {process.OUTPUT_LIMIT} bytes")
+    return subprocess.CompletedProcess(argv, outcome.returncode, outcome.stdout.decode("utf-8", errors="replace"),  # a result record, starts nothing  # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit
+                                       outcome.stderr.decode("utf-8", errors="replace"))
+
+
+def private_work_dir() -> str:
+    """A new private directory under the system's temporary directory, for one reviewer call's request and output
+    files: mkdtemp's 0700 on POSIX, as before; on Windows, where a mode is only the read-only flag, the owner-only
+    descriptor given at creation (core/platform secure_fs), which the files written in it inherit."""
+    if not on_windows():
+        return tempfile.mkdtemp(prefix="spec-external-review-")
+    return platform_module("secure_fs").make_private_dir(
+        os.path.join(tempfile.gettempdir(), f"spec-external-review-{secrets.token_hex(8)}"))
+
+
+def resolve_program(name: str, path_value, root: str | None):
+    """The absolute path of a tool the script starts itself (the AWS CLI). POSIX: the PATH lookup, as before
+    (shutil.which, which never searches the working directory unless PATH names it). Windows: core/platform
+    commands.resolve, the first PATH directory holding it, never the working directory or the repository
+    (shutil.which there searches the working directory first), and only one that no one but the user or an
+    administrator can change. (None, why) when there is none."""
+    if not on_windows():
+        found = shutil.which(name, path=path_value)
+        return (found, None) if found else (None, f"{name} not found")
+    try:
+        return platform_module("commands").resolve(name, path_dirs(path_value), repo=root, cwd=os.getcwd()).path, None
+    except OSError as exc:
+        return None, str(exc)
+
+
+def call_converse(prompt: str, cfg: Config, root: str | None = None) -> str:
     """bedrock-gpt with aws-profile: one Converse call through the AWS CLI, signed with SigV4."""
     profile = cfg["external_review_aws_profile"]
     env = child_env(drop_static=bool(profile))
-    aws = shutil.which("aws", path=env.get("PATH"))
+    aws, why = resolve_program("aws", env.get("PATH"), root)
     if not aws:
-        not_run(cfg, "the AWS CLI (`aws`) is not on PATH")
-    work = tempfile.mkdtemp(prefix="spec-external-review-")
+        not_run(cfg, "the AWS CLI (`aws`) is not on PATH" if why == "aws not found" else
+                f"the AWS CLI (`aws`) cannot be run: {why}")
+    work = private_work_dir()
     try:
         request = os.path.join(work, "request.json")
         write_new(request, json.dumps({
             "modelId": cfg["external_review_model"],
             "messages": [{"role": "user", "content": [{"text": prompt}]}],
             "inferenceConfig": {"maxTokens": MAX_OUTPUT_TOKENS}}))
-        os.chmod(request, 0o600)
         # The request goes in a file, not on the command line: it is too large for argv and stays out of ps.
         argv = [aws, "bedrock-runtime", "converse", "--cli-input-json", "file://" + request,
                 "--region", cfg["external_review_region"], "--output", "json", "--no-cli-pager",
                 "--cli-read-timeout", str(READ_TIMEOUT_S), "--cli-connect-timeout", "60"]
         if profile:
             argv += ["--profile", profile]
-        proc = run_reviewer(argv, "", env, cfg)
+        if on_windows():
+            # An aws.cmd or aws.bat runs through cmd.exe, which parses its arguments again: only plain ones reach
+            # it, as for the reviewer command (call_command); the AWS CLI's own installer ships aws.exe.
+            commands = platform_module("commands")
+            try:
+                checked = commands.argv(commands.Tool(aws, commands.batch_kind(aws)), argv[1:])
+            except OSError:
+                checked = None  # reported outside the handler, as in call_command
+            if checked is None:
+                not_run(cfg, f"the AWS CLI (`aws`) cannot be run safely: {batch_refusal(aws, argv[1:])}")
+            argv = checked
+        # POSIX keeps the subprocess call it always made; on Windows the layer's Job object ends the CLI's whole
+        # tree at the time limit, which subprocess there would not (it ends only the child).
+        proc = run_tool(argv, env, cfg, work) if on_windows() else run_reviewer(argv, "", env, cfg)
     finally:
         shutil.rmtree(work, ignore_errors=True)
     if proc.returncode != 0:
@@ -1291,8 +1628,111 @@ def call_converse(prompt: str, cfg: Config) -> str:
     return text
 
 
+# bedrock-gpt with api-key on native Windows, where the bundled wrapper (a bash script that needs curl and jq) does not
+# run: the same request, an OpenAI Responses API POST on bedrock-mantle, made by this script itself with the standard
+# library, the reply's JSON parsed here. The key goes only into the request's Authorization header, never onto a
+# command line, into a file or into a child's environment. Redirects are refused (urllib would forward the header to
+# another host); certificates are those of the Windows certificate stores only (no SSL_CERT_FILE, which a
+# repository's settings env block could set).
+MANTLE_URL = "https://bedrock-mantle.{region}.api.aws/openai/v1/responses"
+MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+SERVER_AUTH_OID = "1.3.6.1.5.5.7.3.1"
+
+
+def responses_text(body: bytes) -> str:
+    """The reply text of a Responses API document, as the wrapper's jq filter reads it: every object anywhere in it
+    whose "type" is "output_text", its "text" joined in document order. "" when there is none; when the body is
+    not JSON, its text unchanged (both then fail as not a valid review, saved for inspection)."""
+    try:
+        doc = json.loads(body.decode("utf-8", errors="replace"))
+    except ValueError:
+        return body.decode("utf-8", errors="replace")
+    parts: list = []
+
+    def walk(node) -> None:
+        if isinstance(node, dict):
+            if node.get("type") == "output_text" and isinstance(node.get("text"), str):
+                parts.append(node["text"])
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+    walk(doc)
+    return "".join(parts) if parts else json.dumps(doc, indent=2)
+
+
+def windows_tls_context():
+    """A TLS client context that trusts the Windows "CA" and "ROOT" stores' server-authentication certificates
+    (ssl.enum_certificates, Windows only) and nothing an environment variable names; hostname checked."""
+    import ssl
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    for store in ("CA", "ROOT"):
+        for cert, encoding, trust in ssl.enum_certificates(store):  # type: ignore[attr-defined]
+            if encoding == "x509_asn" and (trust is True or SERVER_AUTH_OID in trust):
+                try:
+                    context.load_verify_locations(cadata=cert)
+                except ssl.SSLError:
+                    continue  # a certificate OpenSSL cannot parse is skipped, as the standard library does
+    return context
+
+
+def call_responses(prompt: str, cfg: Config, urlopen=None) -> str:
+    """bedrock-gpt with api-key on Windows (see MANTLE_URL). The wrapper's outcomes are kept: no key or a 401, 403
+    or 404 is not run; a network error, a timeout or another status failed; the eval stub (BEDROCK_GPT_STUB) is the
+    wrapper's alone, so with it set nothing is sent and the reviewer is not run. urlopen is for the tests."""
+    import urllib.error
+    import urllib.request
+    if "BEDROCK_GPT_STUB" in os.environ:
+        not_run(cfg, "BEDROCK_GPT_STUB is set, and the eval stub is served by the bundled bash wrapper only; "
+                     "nothing was sent")
+    key = os.environ.get(API_KEY_VAR, "")
+    if not key:
+        not_run(cfg, f"{API_KEY_VAR} is not set. Export a Bedrock API key (a short-term key is recommended) in "
+                     "that variable first.")
+    if not API_KEY_RE.fullmatch(key):
+        # http.client would refuse the header with a ValueError that repeats it, key included (a trailing newline
+        # from `export KEY=$(cat file)` is the usual cause): refused here first, with nothing of the value shown.
+        not_run(cfg, f"{API_KEY_VAR} holds a space, a line break or another character a Bedrock API key never "
+                     "holds (often a trailing newline); export the key alone")
+    url = MANTLE_URL.format(region=cfg["external_review_region"])
+    body = json.dumps({"model": cfg["external_review_model"], "input": prompt}).encode("utf-8")
+    request = urllib.request.Request(url, data=body, method="POST", headers={
+        "Content-Type": "application/json", "Authorization": f"Bearer {key}"})
+
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            return None  # the 3xx then reaches the caller as an HTTPError: never followed
+
+    if urlopen is None:
+        opener = urllib.request.build_opener(NoRedirect(), urllib.request.HTTPSHandler(context=windows_tls_context()))
+        urlopen = opener.open
+    try:
+        with urlopen(request, timeout=READ_TIMEOUT_S) as response:
+            status, data = response.status, response.read(MAX_RESPONSE_BYTES + 1)
+    except urllib.error.HTTPError as exc:
+        status, data = exc.code, exc.read(MAX_RESPONSE_BYTES + 1)
+    except ValueError:
+        # Raised while the request is built, its text can repeat a header, the Authorization one included
+        failed(cfg, f"the request to {url} could not be sent (an invalid request header)")
+    except (urllib.error.URLError, OSError) as exc:
+        failed(cfg, f"the request to {url} failed (network error or no answer within {READ_TIMEOUT_S} s): "
+                    f"{str(exc).replace(key, '<key>')}")
+    shown = data[:2000].decode("utf-8", errors="replace").strip()
+    if status in (401, 403, 404):
+        not_run(cfg, f"HTTP {status} from {url} (model {cfg['external_review_model']}): {shown[:400]}")
+    if status != 200:
+        failed(cfg, f"HTTP {status} from {url} (model {cfg['external_review_model']}): {shown}")
+    if len(data) > MAX_RESPONSE_BYTES:
+        failed(cfg, f"the reply from {url} is larger than {MAX_RESPONSE_BYTES} bytes")
+    return responses_text(data)
+
+
 def call_bedrock_gpt(prompt: str, cfg: Config) -> str:
-    """bedrock-gpt with api-key: the bundled wrapper, Responses API on bedrock-mantle."""
+    """bedrock-gpt with api-key: the bundled wrapper, Responses API on bedrock-mantle (call_responses on Windows,
+    where the wrapper's bash, curl and jq are not assumed)."""
+    if on_windows():
+        return call_responses(prompt, cfg)
     env = child_env(keep_api_key=True)
     env["BEDROCK_REGION"], env["BEDROCK_GPT_MODEL"] = cfg["external_review_region"], cfg["external_review_model"]
     env["BEDROCK_GPT_TIMEOUT"] = str(READ_TIMEOUT_S)
@@ -1305,9 +1745,18 @@ def call_bedrock_gpt(prompt: str, cfg: Config) -> str:
 
 
 def command_program(cfg: Config) -> tuple:
-    """The reviewer command as an argument array, and its program as PATH resolves it (None when not found)."""
-    argv = shlex.split(cfg["external_review_command"])
-    return argv, (shutil.which(argv[0]) if os.sep not in argv[0] else argv[0])
+    """The reviewer command as an argument array (command_words), and its program as PATH resolves it (None when
+    not found). On Windows the lookup never searches the working directory (shutil.which there does, first), and a
+    bare name is tried with the fixed executable and batch suffixes (core/platform commands), not PATHEXT."""
+    argv = command_words(cfg["external_review_command"])
+    if os.sep in argv[0] or (os.altsep and os.altsep in argv[0]):
+        return argv, argv[0]
+    if not on_windows():
+        return argv, shutil.which(argv[0])
+    commands = platform_module("commands")
+    suffixes = [""] if argv[0].lower().endswith(commands.BATCH_AND_EXE_SUFFIXES) else \
+        list(commands.BATCH_AND_EXE_SUFFIXES)
+    return argv, platform_module("host").find_on_path(argv[0], os.environ.get("PATH"), suffixes)
 
 
 def inside(path: str, root: str) -> bool:
@@ -1346,7 +1795,16 @@ def call_command(prompt: str, cfg: Config) -> str:
     argv, exe = command_program(cfg)
     if not exe:
         not_run(cfg, f"`{argv[0]}` is not on PATH")
-    proc = run_reviewer([exe] + argv[1:], prompt, child_env(), cfg)
+    commands = platform_module("commands")
+    try:
+        # A .cmd or .bat program runs through cmd.exe on Windows, which parses its arguments again: only plain ones
+        command = commands.argv(commands.Tool(exe, commands.batch_kind(exe)), argv[1:])
+    except OSError:
+        # Reported outside the handler, so no later error can chain the refusal, which names the value, to a trace
+        command = None
+    if command is None:
+        not_run(cfg, f"the command cannot be run safely: {batch_refusal(exe, argv[1:])}")
+    proc = run_command_reviewer(command, prompt, child_env(), cfg)
     # The command's own error text may repeat its arguments (an argparse usage error), which can carry a
     # credential: they are masked like the command label (redacted_command).
     err = proc.stderr.strip()
@@ -1368,6 +1826,7 @@ def unexpected(exc: Exception, cfg: Config | None) -> int:
     print("spec-external-review: unexpected error:", file=sys.stderr)
     traceback.print_exception(type(exc), exc, exc.__traceback__, file=sys.stderr)
     if cfg is None:
+        print_warnings()
         print(f"External review: failed ({escaped(detail)}; the policy was not read yet and counts as required); "
               "required by policy")
     else:
@@ -1493,7 +1952,7 @@ def review(resolved: list) -> int:
     if cfg["external_review"] == "command":
         answer = call_command(prompt, cfg)
     elif cfg["external_review_auth"] == "aws-profile":
-        answer = call_converse(prompt, cfg)
+        answer = call_converse(prompt, cfg, root)
     else:
         answer = call_bedrock_gpt(prompt, cfg)
     if not answer.strip():

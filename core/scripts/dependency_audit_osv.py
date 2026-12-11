@@ -30,17 +30,67 @@ import io
 import json
 import os
 import re
+import secrets
 import stat
 import struct
+import sys
 import tempfile
 import time
 import unicodedata
 import zipfile
 
-try:
-    import fcntl
-except ImportError:  # pragma: no cover - not POSIX; the plugin runs on macOS and Linux
-    fcntl = None  # type: ignore[assignment]
+# The plugin's platform layer (core/platform), loaded by path under one name for the whole process
+# (core/platform/_loader.py), so the audit, its ecosystems and the IaC scan share one instance. Everything
+# host-specific (locks, private state, ownership, child processes, links) goes through it; WINDOWS selects the
+# branches below that differ by host.
+PLATFORM_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "platform")
+PLATFORM_MODULES = ("childenv", "commands", "locations", "locking", "ownership", "process", "safe_open", "secure_fs")
+
+
+def _platform_loader(platform_dir):
+    """core/platform/_loader.py, the plugin's one loader of the core.platform package, read from platform_dir,
+    compiled from its source (no bytecode read or written) and registered as ifs_platform_loader, once per process.
+    Identical in every module that loads the platform layer. A loader that cannot be read raises ImportError, as does
+    every failure of its load() (PlatformLoadError), and the callers fail closed on it."""
+    path = os.path.realpath(os.path.join(platform_dir, "_loader.py"))
+    loader = sys.modules.get("ifs_platform_loader")
+    if loader is not None and getattr(loader, "__file__", None) == path:
+        return loader
+    try:
+        import _frozen_importlib as bootstrap
+        import _frozen_importlib_external as external
+    except ImportError:
+        import importlib._bootstrap as bootstrap
+        import importlib._bootstrap_external as external
+
+    class SourceOnly(external.SourceFileLoader):
+        def get_code(self, fullname):
+            return self.source_to_code(self.get_data(self.path), self.path)
+
+    spec = bootstrap.spec_from_loader("ifs_platform_loader", SourceOnly("ifs_platform_loader", path))
+    loader = bootstrap.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(loader)
+    except (OSError, SyntaxError) as exc:
+        raise ImportError(f"cannot load {path}: {exc}") from exc
+    sys.modules["ifs_platform_loader"] = loader
+    return loader
+
+
+def load_platform():
+    """The core/platform package with its public modules imported, through core/platform/_loader.py, the loader every
+    module of the plugin uses: loaded by its path once per process under the name core.platform (python3 -I keeps
+    the plugin off sys.path, and putting core/ on it would shadow the standard library's platform module), compiled
+    from source with no __pycache__ in the plugin's directory. A second call returns the instance the first loaded.
+    A failure is an ImportError at import time: the audit stops before it reads or writes anything."""
+    loader = _platform_loader(PLATFORM_DIR)
+    for name in PLATFORM_MODULES:
+        loader.load(name)
+    return loader.load()
+
+
+platform = load_platform()
+WINDOWS = platform.WINDOWS
 
 SCHEMA = "ifs-dependency-audit/1"
 DATASET_SCHEMA = "ifs-advisory-dataset/1"
@@ -220,10 +270,10 @@ def inside(path: str, root: str) -> bool:
         target = os.lstat(anchor)
         if stat.S_ISLNK(target.st_mode):
             return True
-        names = [part for part in real.split(os.sep) if part]
+        anchor_of_real, names = path_names(real)
         for depth in range(len(names), -1, -1):
             try:
-                st = os.lstat(os.sep + os.sep.join(names[:depth]))
+                st = os.lstat(os.path.join(anchor_of_real, *names[:depth]))
             except (FileNotFoundError, NotADirectoryError):
                 continue  # not created yet: a directory above it decides
             if stat.S_ISLNK(st.st_mode):
@@ -239,9 +289,9 @@ def inside(path: str, root: str) -> bool:
 def existing_prefix(path: str) -> tuple:
     """(the deepest existing directory at or above the absolute path, the names below it), or (None, []) when
     that cannot be read: an lstat that fails for any reason but a missing name."""
-    names = [part for part in path.split(os.sep) if part]
+    anchor, names = path_names(path)
     for depth in range(len(names), -1, -1):
-        prefix = os.sep + os.sep.join(names[:depth])
+        prefix = os.path.join(anchor, *names[:depth])
         try:
             os.lstat(prefix)
         except (FileNotFoundError, NotADirectoryError):
@@ -250,6 +300,13 @@ def existing_prefix(path: str) -> tuple:
             return None, []
         return prefix, names[depth:]
     return None, []
+
+
+def path_names(path: str) -> tuple:
+    """(anchor, names) of an absolute path: "/" and its components on POSIX; on Windows the drive and its root
+    ("C:\\") and the components below it, so a prefix is rebuilt with os.path.join on either host."""
+    drive, rest = os.path.splitdrive(path)
+    return drive + os.sep, [part for part in rest.split(os.sep) if part]
 
 
 def fold(name: str) -> str:
@@ -306,29 +363,74 @@ def one_name(path: str, other: str):
 INPUT_LIMIT = 16 * MIB  # the most of one resolution input (a build file, a lock file) that is read
 
 
-def read_small(path: str, limit: int = INPUT_LIMIT):
-    """The bytes of a regular file, None when it is absent, a link, special or over `limit`: opened without
-    following a link or blocking on a special file, and checked on the descriptor that is read."""
+# Why read_input refuses a repository input: anything but a regular file read whole, or a file with a second name.
+NOT_READ, HARD_LINKED = "not read", "hard link"
+
+
+def _open_regular(path: str) -> tuple:
+    """(binary reader, os.fstat of its descriptor) of the regular file at path, or (None, None) when it is absent,
+    a link (any reparse point on Windows), special or unreadable: opened without following a link or blocking on a
+    special file, and checked on the descriptor that is read. Windows has no O_NOFOLLOW and os.open follows a
+    symbolic link there, so the entry is checked with lstat first and the file opened must be that same file
+    (device and file number), which also refuses a link swapped in between."""
     try:
-        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+        before = os.lstat(path)
     except OSError:
-        return None
-    with os.fdopen(fd, "rb") as fh:
-        if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
-            return None
+        return None, None
+    if not stat.S_ISREG(before.st_mode) or platform.secure_fs.stat_is_link_or_reparse(before):
+        return None, None
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+                     | getattr(os, "O_BINARY", 0))
+    except OSError:
+        return None, None
+    fh = os.fdopen(fd, "rb")
+    opened = os.fstat(fh.fileno())
+    if not stat.S_ISREG(opened.st_mode) or (opened.st_dev, opened.st_ino) != (before.st_dev, before.st_ino):
+        fh.close()
+        return None, None
+    return fh, opened
+
+
+def open_regular(path: str):
+    """A binary reader of the regular file at path, or None when it is absent, a link, special or unreadable
+    (_open_regular). A file with a second name is read: for a file outside the repository (a build tool's
+    distribution archive), use read_input for the repository's own files."""
+    return _open_regular(path)[0]
+
+
+def read_input(path: str, limit: int = INPUT_LIMIT) -> tuple:
+    """(bytes, None) of one of the repository's input files (a requirements or lock file, a .tf file,
+    .mvn/maven.config, a wrapper's properties), or (None, why): NOT_READ when it is absent, a link, special,
+    unreadable or over `limit` (_open_regular), HARD_LINKED when the file has another name. A hard link passes
+    every check made on names and on the entry (it is a regular file, inside the repository, not a link), but its
+    other name can be any file of the volume the user can read, outside the repository: and on Windows it is the
+    one file link an unprivileged user can make. Git never checks a file out with a second name, so a repository
+    input with one was made by a local actor; it is refused on every host, fail closed, never read. The link count
+    is taken from the descriptor (fstat), which Windows fills from the open handle."""
+    fh, opened = _open_regular(path)
+    if fh is None:
+        return None, NOT_READ
+    with fh:
+        if opened.st_nlink != 1:
+            return None, HARD_LINKED
         data = fh.read(limit + 1)
-    return data if len(data) <= limit else None
+    return (data, None) if len(data) <= limit else (None, NOT_READ)
+
+
+def read_small(path: str, limit: int = INPUT_LIMIT):
+    """The bytes of one of the repository's input files, None when read_input refuses it (absent, a link, special,
+    over `limit`, or with a second name)."""
+    return read_input(path, limit)[0]
 
 
 def file_sha256(path: str):
-    """The sha256 of a regular file of any size, read in pieces; None when it is a link, special or unreadable."""
-    try:
-        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
-    except OSError:
+    """The sha256 of a regular file of any size, read in pieces; None when it is a link, special or unreadable
+    (open_regular)."""
+    fh = open_regular(path)
+    if fh is None:
         return None
-    with os.fdopen(fd, "rb") as fh:
-        if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
-            return None
+    with fh:
         digest = hashlib.sha256()
         try:
             for piece in iter(lambda: fh.read(1 << 20), b""):
@@ -887,8 +989,10 @@ class RefreshFailed(Exception):
 
 def state_home() -> str:
     """The plugin's state directory, located from HOME alone: CLAUDE_PLUGIN_DATA and XDG_STATE_HOME are two
-    more variables a repository's settings could point at a directory it controls."""
-    return os.path.join(os.path.expanduser("~"), ".local", "state", "implement-from-spec")
+    more variables a repository's settings could point at a directory it controls. The platform layer's
+    home_state_root: ~/.local/state/implement-from-spec on POSIX, <LocalAppData>\\implement-from-spec on Windows
+    (the known folder, never an environment variable)."""
+    return platform.locations.home_state_root()
 
 
 def default_cache_dir() -> str:
@@ -920,9 +1024,17 @@ def check_stat(st, path: str, directory: bool, what: str) -> None:
     if not kind_ok:
         kind = "directory" if directory else "regular file"
         raise NotRun(f"{what} refused", f"{shown(path)} is a link or not a {kind}: remove it and {then}")
-    if st.st_uid != os.geteuid():
+    if WINDOWS:
+        # Mode bits and st_uid say nothing on Windows (os.chmod sets only the read-only flag): the owner and the
+        # access-control list are checked by the platform layer, on a handle of the object itself.
+        try:
+            platform.secure_fs.verify_private(path, directory)
+        except OSError as exc:
+            raise NotRun(f"{what} refused", f"{shown(path)} is not private to you ({shown(exc)}): remove it and "
+                                            f"{then}")
+    elif st.st_uid != platform.ownership.current_user():
         raise NotRun(f"{what} refused", f"{shown(path)} belongs to another user: remove it and {then}")
-    if st.st_mode & 0o022:
+    elif st.st_mode & 0o022:
         raise NotRun(f"{what} refused", f"{shown(path)} can be written by other users: run `chmod go-w "
                                         f"{shown(path)}`, then {then}")
     if not directory and st.st_nlink != 1:
@@ -931,7 +1043,14 @@ def check_stat(st, path: str, directory: bool, what: str) -> None:
 
 def read_private(path: str, what: str = "advisory cache", limit: int = MAX_TOTAL_BYTES) -> bytes:
     """The bytes of a state file, checked on the descriptor that is read, so the file checked is the file
-    read: opened without following a link or blocking on a special file."""
+    read: opened without following a link or blocking on a special file. On Windows the platform layer reads it
+    through the handle it validated (owner, access-control list, one link, no reparse point on the way)."""
+    if WINDOWS:
+        try:
+            return platform.secure_fs.read_private(path, limit)
+        except platform.Refused as exc:
+            raise NotRun(f"{what} refused", f"{shown(path)} is not private to you ({shown(exc)}): remove it and "
+                                            f"{then_run(what)}")
     fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
     with os.fdopen(fd, "rb") as fh:
         check_stat(os.fstat(fh.fileno()), path, False, what)
@@ -945,7 +1064,14 @@ def private_dir(path: str, repo, what: str) -> str:
         raise NotRun(f"{what} refused", f"{shown(path)} resolves inside the repository under audit: run the audit "
                                         "with HOME set to your own home directory")
     try:
-        os.makedirs(path, mode=0o700, exist_ok=True)
+        if WINDOWS:
+            # Created with the private descriptor itself (missing parents too), never left to inherit entries.
+            platform.secure_fs.make_private_dir(path)
+        else:
+            os.makedirs(path, mode=0o700, exist_ok=True)
+    except platform.Refused as exc:
+        raise NotRun(f"{what} refused", f"{shown(path)} is not private to you ({shown(exc)}): remove it and "
+                                        f"{then_run(what)}")
     except OSError as exc:
         raise NotRun(f"{what} refused", f"{shown(path)} cannot be created ({exc.strerror}): create it as a "
                                         f"directory of your own, then {then_run(what)}")
@@ -953,8 +1079,34 @@ def private_dir(path: str, repo, what: str) -> str:
     return path
 
 
+def new_private_file(directory: str, prefix: str, suffix: str) -> str:
+    """A new empty file only the user can read and write, under a name no other file has, in `directory`:
+    tempfile.mkstemp (0600) on POSIX; on Windows created exclusively with the owner-only descriptor through the
+    platform layer (secure_fs.create_private_file), since a file mkstemp makes there only inherits its directory's
+    entries and verify_private, the policy for state, requires its own protected descriptor."""
+    if WINDOWS:
+        path = os.path.join(directory, f"{prefix}{secrets.token_hex(8)}{suffix}")
+        platform.secure_fs.create_private_file(path).close()
+        return path
+    fd, path = tempfile.mkstemp(dir=directory, prefix=prefix, suffix=suffix)
+    os.close(fd)
+    return path
+
+
+def new_private_sibling(path: str) -> None:
+    """Creates the new empty file `path` (refused if it exists, never through a link) only the user can use: 0600
+    on POSIX; on Windows the owner-only descriptor (new_private_file says why)."""
+    if WINDOWS:
+        platform.secure_fs.create_private_file(path).close()
+        return
+    os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600))
+
+
 def write_private(path: str, data: bytes) -> None:
-    """Atomically, 0600, never through a link."""
+    """Atomically, 0600, never through a link; on Windows a private sibling put in place by the platform layer."""
+    if WINDOWS:
+        platform.secure_fs.write_private_atomic(path, data)
+        return
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".tmp-")
     try:
         with os.fdopen(fd, "wb") as fh:
@@ -1120,7 +1272,9 @@ def read_directory(path: str, limits: Limits):
 
     for current, dirs, files in os.walk(path, followlinks=False, onerror=refuse):
         dirs.sort()
-        if any(os.path.islink(os.path.join(current, d)) for d in dirs):
+        # A Windows junction is a linked directory too, which os.path.islink does not report: the platform layer's
+        # one link rule (secure_fs.is_link_or_reparse) counts it, and any other reparse point.
+        if any(platform.secure_fs.is_link_or_reparse(os.path.join(current, d)) for d in dirs):
             raise DataError("a linked directory in the export, which is not followed")
         for name in sorted(files):
             if not name.endswith(".json"):
@@ -1251,27 +1405,24 @@ class Store:
     def lock(self):
         """Refresh and import hold it, so two at once publish one after the other, never interleaved."""
         path = os.path.join(self.directory, ".lock")
-        fd = os.open(path, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0),
-                     0o600)
+        limit = time.monotonic() + LOCK_WAIT_SECONDS
+        total = self.deadline is not None and self.deadline < limit
+        limit = min(limit, self.deadline) if self.deadline is not None else limit
+        # The platform layer's lock: flock(2) on POSIX, msvcrt.locking on Windows, on a permanent lock file that
+        # must be the user's own private regular file with one link (the check this cache applies to its files).
+        held = contextlib.ExitStack()
         try:
-            check_stat(os.fstat(fd), path, False, "advisory cache")
-            limit = time.monotonic() + LOCK_WAIT_SECONDS
-            total = self.deadline is not None and self.deadline < limit
-            limit = min(limit, self.deadline) if self.deadline is not None else limit
-            while fcntl:
-                try:
-                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    break
-                except OSError:
-                    if time.monotonic() > limit:
-                        if total:
-                            raise NotRun("time limit", time_limit_remedy("the audit reached its total limit while "
-                                                                         "another refresh held the advisory cache"))
-                        raise NotRun("advisory cache busy", "another refresh holds its lock: run the command again")
-                    time.sleep(0.1)
+            held.enter_context(platform.locking.exclusive(path, timeout=max(0.0, limit - time.monotonic())))
+        except platform.LockTimeout:
+            if total:
+                raise NotRun("time limit", time_limit_remedy("the audit reached its total limit while another "
+                                                             "refresh held the advisory cache"))
+            raise NotRun("advisory cache busy", "another refresh holds its lock: run the command again")
+        except platform.Refused as exc:
+            raise NotRun("advisory cache refused", f"{shown(path)} is not a lock file of your own ({shown(exc)}): "
+                                                   "remove it and run refresh")
+        with held:
             yield
-        finally:
-            os.close(fd)
 
     # -- refresh and import
     def refresh(self, force: bool = False) -> tuple:

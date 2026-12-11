@@ -86,6 +86,7 @@ from __future__ import annotations
 
 import argparse
 import collections
+import importlib.util
 import json
 import os
 import re
@@ -175,7 +176,13 @@ def norm_path(raw: str, rep: Report, where: str) -> str | None:
     if normal == ".":
         rep.add("FAIL", "path", f"{where}: `{path}` is the whole repository; name the files or directories")
         return None
-    return normal
+    return normal.replace(os.sep, "/")
+
+
+def rel_path(path, root) -> str:
+    """A repository-relative path in git's form, with forward slashes on every host (os.path.relpath gives
+    backslashes on Windows), so it compares with Owns entries, git's listings and the path prefixes below."""
+    return os.path.relpath(path, root).replace(os.sep, "/")
 
 
 def parse_tasks(text: str, id_re: re.Pattern, rep: Report) -> dict[int, dict]:
@@ -324,7 +331,7 @@ def check_plan(plan_path: str, specs: list[str], id_re: re.Pattern, rep: Report)
                 for target in targets[item]:
                     if re.search(r"[<>*{}\[\]?]", target):
                         continue  # a pattern, not a path: not checked mechanically
-                    wanted = os.path.normpath(target.rstrip("/"))
+                    wanted = os.path.normpath(target.rstrip("/")).replace(os.sep, "/")
                     if owned and not any(overlaps(o, wanted) for o in owned):
                         rep.add("WARN", "target", f"{item}: no task implementing it owns its Target path "
                                                   f"`{target}` (another plan may own it)")
@@ -391,7 +398,7 @@ def check_plan(plan_path: str, specs: list[str], id_re: re.Pattern, rep: Report)
     def physical(rel: str) -> str:
         if repo_root is None or not os.path.lexists(os.path.join(repo_root, rel)):
             return rel
-        return os.path.realpath(os.path.join(repo_root, rel))
+        return os.path.realpath(os.path.join(repo_root, rel)).replace(os.sep, "/")  # overlaps() compares by "/"
 
     for wave, members in sorted(waves.items()):
         members = sorted(members)
@@ -422,14 +429,84 @@ def check_plan(plan_path: str, specs: list[str], id_re: re.Pattern, rep: Report)
     return tasks
 
 
-def git(repo: Path, *args: str) -> subprocess.CompletedProcess | None:
-    """Run git with REPO as the working directory, no shell; None when git cannot start. Output is decoded
-    with os.fsdecode, as file names are: a path that is not UTF-8 is carried, never a crash."""
+SNAPSHOT_MODULE: list = []
+
+
+def _source_spec(name: str, path: str):
+    """The import spec of the plugin's file `path` as module `name`, with a loader that compiles the source and never
+    reads or writes bytecode: no .pyc file, a planted one included, can stand in for the plugin's code, and no
+    __pycache__ is written into the plugin's directory, which is read-only content once installed. A file that cannot
+    be read raises OSError, and one that does not compile SyntaxError, from exec_module, as the standard file loader
+    does. Identical in every script of this directory that loads a sibling by path."""
+    import importlib.machinery
+
+    class SourceOnly(importlib.machinery.SourceFileLoader):
+        def get_code(self, fullname):
+            return self.source_to_code(self.get_data(self.path), self.path)
+
+    return importlib.util.spec_from_loader(name, SourceOnly(name, path))
+
+
+def git_program(repo) -> str | None:
+    """The git to start for the repository at REPO; None when there is none to start. POSIX: "git", which the exec
+    call looks up on PATH, as before. Windows: the absolute, trusted git review-snapshot.py resolves (git_program
+    there: core/platform commands.resolve over the absolute PATH entries, never the working directory or the
+    repository, never a batch file), because CreateProcess searches the current directory for a program named
+    without a path, and the repository can hold a git.exe. spec-layout.py starts git through this too."""
+    if sys.platform != "win32":
+        return "git"
+    snap = snapshot_module()
     try:
-        proc = subprocess.run(["git", *args], cwd=str(repo), capture_output=True, check=False)
+        return snap.git_program(os.path.realpath(str(repo)))
+    except snap.Failure:
+        return None
+
+
+def snapshot_module():
+    """review-snapshot.py, loaded by path from source once per process (_source_spec): the Windows half of
+    git_program and is_link, which reach the platform layer through it."""
+    if not SNAPSHOT_MODULE:
+        path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "review-snapshot.py")
+        spec = _source_spec("ifs_review_snapshot", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        SNAPSHOT_MODULE.append(module)
+    return SNAPSHOT_MODULE[0]
+
+
+def is_link(path) -> bool:
+    """Whether the entry at PATH is a link a reader would follow: a symbolic link, or on Windows any reparse point,
+    a directory junction among them, which os.path.islink does not count (it answers for symbolic links only) and
+    which any user can create without the symbolic-link privilege. Windows: review-snapshot.py's is_link, the
+    platform layer's one rule (secure_fs.is_link_or_reparse); POSIX: os.path.islink, the same answer there (S_ISLNK),
+    without loading the layer. False for an entry that cannot be read, as os.path.islink answers. spec-layout.py
+    judges every place of a specification and of a draft with it."""
+    if sys.platform != "win32":
+        return os.path.islink(path)
+    return snapshot_module().is_link(path)
+
+
+def git(repo: Path, *args: str) -> subprocess.CompletedProcess | None:
+    """Run git with REPO as the working directory, no shell; None when git cannot start (or, on Windows, cannot
+    be resolved to a trusted git.exe outside the repository: git_program). Output is decoded as file names are
+    (decode_output): a path or a blob that is not UTF-8 is carried, never a crash."""
+    program = git_program(repo)
+    if program is None:
+        return None
+    try:
+        proc = subprocess.run([program, *args], cwd=str(repo), capture_output=True, check=False)  # nosec B603 - argument list, trusted git, no shell
     except OSError:
         return None
-    return subprocess.CompletedProcess(proc.args, proc.returncode, os.fsdecode(proc.stdout), os.fsdecode(proc.stderr))
+    return subprocess.CompletedProcess(proc.args, proc.returncode, decode_output(proc.stdout),
+                                       decode_output(proc.stderr))
+
+
+def decode_output(raw: bytes) -> str:
+    """Git's output as text, any byte kept: os.fsdecode on POSIX (the file system encoding with surrogateescape, as
+    file names are decoded there). Windows' os.fsdecode is UTF-8 with surrogatepass, which raises on bytes that are
+    not UTF-8 (a blob's content, an old commit's name); git for Windows writes UTF-8, so there the same codec with
+    surrogateescape carries such a byte as a lone surrogate, and encoding with the same codec gives it back."""
+    return os.fsdecode(raw) if sys.platform != "win32" else raw.decode("utf-8", "surrogateescape")
 
 
 def repo_files(repo: Path) -> list[Path]:
@@ -621,7 +698,7 @@ def check_code(plan_path: str, repo: Path, id_re: re.Pattern, rep: Report, specs
                 cache[p] = None
         return cache[p]
 
-    corpus = [f for f in files if is_source_corpus(os.path.relpath(f, repo))]
+    corpus = [f for f in files if is_source_corpus(rel_path(f, repo))]
     real_repo = os.path.realpath(str(repo))
 
     def outside(p: Path, n: int, what: str) -> bool:
@@ -629,7 +706,7 @@ def check_code(plan_path: str, repo: Path, id_re: re.Pattern, rep: Report, specs
         real = os.path.realpath(str(p))
         if real == real_repo or real.startswith(real_repo + os.sep):
             return False
-        rep.add("FAIL", "outside-repo", f"Task {n}: {what} {os.path.relpath(p, repo)} resolves outside the "
+        rep.add("FAIL", "outside-repo", f"Task {n}: {what} {rel_path(p, repo)} resolves outside the "
                                         f"repository, to {real}")
         return True
 
@@ -677,7 +754,7 @@ def check_code(plan_path: str, repo: Path, id_re: re.Pattern, rep: Report, specs
             if path.is_dir() and not members:
                 rep.add("FAIL", "empty", f"Task {n}: directory {owned['path']} holds no file")
             for member in members:
-                rel = os.path.relpath(member, repo)
+                rel = rel_path(member, repo)
                 if member != path and outside(member, n, "owned file"):
                     continue
                 body = text_of(member)

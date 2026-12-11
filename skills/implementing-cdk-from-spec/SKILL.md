@@ -167,14 +167,16 @@ Then contract section 2, and for the CDK:
 4. The synthesised templates of the touched stacks, for the logical IDs of every existing resource.
    Planning records them, because a changed construct ID changes them. Before approval never synthesise
    in the project: `cdk synth` writes `cdk.out/` (and can write `cdk.context.json` and the app's build
-   output), which K22 denies. Copy the app outside the project, writing the path as
-   `"${TMPDIR:-/tmp}/<slug>-synth"` (Linux often leaves `TMPDIR` unset, and K22 denies a target it
-   cannot resolve, such as `$TMPDIR` unset or a `$(mktemp -d)` result) and using `tar`, which every
-   system has, not `rsync`:
-   `mkdir -p "${TMPDIR:-/tmp}/<slug>-synth" && tar -C . --exclude ./cdk.out --exclude ./.git -cf - . | tar -C "${TMPDIR:-/tmp}/<slug>-synth" -xf -`.
-   Then, in a separate Bash call, run `cdk synth --quiet` in that copy
-   (`cd "${TMPDIR:-/tmp}/<slug>-synth"`; a Python app with `PYTHONDONTWRITEBYTECODE=1` and the copy's
-   `.venv/bin` first on `PATH`) and read its `cdk.out/*.template.json`
+   output), which K22 denies. Copy the app outside the project into a private directory made by
+   `python3 -I "${CLAUDE_PLUGIN_ROOT}/core/scripts/tf-scratch.py" new --slug <slug>-synth --subdir app`,
+   writing its printed `subdirs.app`, `<synth>`, out literally in every later command (K22 denies a target
+   it cannot resolve, such as an unset variable or a command substitution), and using `tar`, which every
+   system has (Windows includes it), not `rsync`, through a file rather than a pipe, which Windows
+   PowerShell 5.1 does not pass as bytes:
+   `tar -C . --exclude ./cdk.out --exclude ./.git -cf <synth>.tar .`, then `tar -x -f <synth>.tar -C <synth>`.
+   Then, in a separate shell call, run `cdk synth --quiet` in that copy
+   (`cd <synth>`; a Python app with `PYTHONDONTWRITEBYTECODE=1` and the copy's virtual environment's
+   scripts directory, `.venv/bin` or on Windows `.venv\Scripts`, first on `PATH`) and read its `cdk.out/*.template.json`
 5. The API reference page of every construct the design uses and the Template Reference page of every
    resource type it synthesises: properties, defaults, which updates require replacement
 6. Open questions about live account state become pre-deploy manual checks in the plan; do not query the
@@ -353,7 +355,9 @@ After approval, follow contract sections 6 and 7 (ledger, waves, scoped checks).
   run, so go on to `guard` with it. Exit 3 from `attach` or `guard` means a file
   changed after the snapshot (the synth wrote into the repository, or an edit): take a new snapshot and
   attach again. Never run `cfn-guard validate` on the baseline or read its JSON yourself: the script reads
-  only cfn-guard's structured JSON, attaches its reports and prints its status line first.
+  only cfn-guard's structured JSON, attaches its reports and prints its status line first. A `Warning:`
+  line after it, or a non-empty `warnings` list in a `tf-scratch.py` step's JSON (a process of the tool's
+  run that Windows could not end or check): show it to the user as printed; it changes no status or gate.
   `${CLAUDE_PLUGIN_ROOT}/skills/implementing-cloudformation-from-spec/references/security-baseline.md`
   gives the exit codes, the outcomes (a finding under its IAC-SEC id, an unknown, not run) and what an
   implementing skill does with each (sections 3 to 6). No base assembly is attached here, so every entry

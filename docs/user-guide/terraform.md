@@ -95,6 +95,11 @@ code. The `spec-handling` skill does this work: see [specification.md](specifica
    snapshot
 10. The report, with the plan counts, the cost delta and the apply command for the operator
 
+On native Windows steps 5 and 6 run differently: no single Windows command clears the environment of a
+child Terraform in a form the approval gate can analyse, so `validate` runs only in the review's private
+scratch copy (through `core/scripts/tf-scratch.py`), and the targeted plan and `terraform test` are your step,
+not the skill's ([windows.md](windows.md#terraform-plan-and-test)).
+
 A provider version a new resource needs is said prominently in the plan, because you must run
 `terraform init -upgrade`.
 

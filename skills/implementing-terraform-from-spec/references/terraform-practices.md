@@ -84,13 +84,12 @@ Checklist (phase 3 and the review):
 ## 4. Validation
 
     terraform -chdir=<root> fmt -recursive
-    env -i <the standing rule's allowlist> terraform -chdir=<root> validate
-    env -i <the standing rule's allowlist> AWS_PROFILE=<profile> \
-      terraform -chdir=<root> plan -var-file=<tfvars> -target=module.<new_a> -target=module.<new_b>
+    <the env-prefix output> -chdir=<root> validate
+    <the env-prefix output for --aws-profile <profile>> -chdir=<root> plan -var-file=<tfvars> -target=module.<new_a> -target=module.<new_b>
 
 `fmt` only parses and runs in the project. `init -backend=false`, `validate`, the plan and `terraform test`
 follow SKILL.md's standing rule on repository code: in the project only when git tracks no `.terraform`
-or `terraform.d` directory, under `env -i` with the skill's own CLI configuration; otherwise `validate`
+or `terraform.d` directory, after `tf-scratch.py env-prefix` with the skill's own CLI configuration; otherwise `validate`
 runs in the review's scratch copy and the plan and `terraform test` are the operator's step. Downloading
 a provider is the user's step after a yes that names it. `fmt` and `validate` need no confirmation; the
 plan reads live state, so K22 asks. When the project uses a policy engine, run it as its CI does and
@@ -114,7 +113,7 @@ reported as not run, never as clean. It never runs in place or as the project's 
 repository can commit a TFLint plugin binary (`.tflint.d/plugins`, or a `plugin_dir` its `.tflint.hcl`
 names, or a plugin label holding `../`) that TFLint starts, so it runs exactly as the review's check 4
 does (`${CLAUDE_PLUGIN_ROOT}/skills/reviewing-terraform-changes/references/standalone-review.md` section 2:
-check 3's scratch copy, `env -i` with a private `HOME`, a configuration of the skill's own passed by an
+check 3's scratch copy, an environment built from nothing with a private `HOME`, a configuration of the skill's own passed by an
 absolute `--config` with a `plugin_dir` outside the repository, and only the repository's plugin blocks
 whose label, `source` and `version` match the strict patterns there, without `deep_check`, credentials
 or `signing_key`), and `tflint --init` asks first, naming each plugin source and version, and installs

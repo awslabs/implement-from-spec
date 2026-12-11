@@ -256,6 +256,11 @@ and counts, never an evaluated value, a template snippet or cfn-guard's error te
     Guard security baseline: not run (<category>: <what to do>)
 fail: an introduced finding; incomplete: none, but coverage incomplete (exit 69); pass: neither.
 
+Warnings (scan and guard): when a run's process teardown could not end or check every process of the scanner's tree
+(Windows; POSIX reports none), the text report has a line "Warning: <tool>: ..." after its status line and the JSON
+report a "warnings" list (empty otherwise); it is also written to standard error as it happens. A warning changes
+no status, gate or exit code.
+
 Switches for tests and evals: IFS_IAC_SCAN_CHECKOV=off and IFS_IAC_SCAN_CFN_GUARD=off in the environment make the
 tool's discovery find nothing ("<tool> disabled by <variable>=off"); they can only turn a tool off.
 
@@ -276,14 +281,13 @@ import json
 import os
 import posixpath
 import re
-import resource
 import shlex
 import shutil
 import signal
 import stat
-import subprocess  # nosec B404 - Checkov runs as a child process, by design, with an argument list and no shell
 import sys
 import tempfile
+import threading
 import time
 
 SCRIPTS_DIR = os.path.dirname(os.path.realpath(__file__))
@@ -378,20 +382,28 @@ DISPOSITION_ORDER = ("gate", "conditional", "informational", "unclassified")
 FILE_MODES = ("100644", "100755")
 
 
+def _source_spec(name: str, path: str):
+    """The import spec of the plugin's file `path` as module `name`, with a loader that compiles the source and never
+    reads or writes bytecode: no .pyc file, a planted one included, can stand in for the plugin's code, and no
+    __pycache__ is written into the plugin's directory, which is read-only content once installed. A file that cannot
+    be read raises OSError, and one that does not compile SyntaxError, from exec_module, as the standard file loader
+    does. Identical in every script of this directory that loads a sibling by path."""
+    import importlib.machinery
+
+    class SourceOnly(importlib.machinery.SourceFileLoader):
+        def get_code(self, fullname):
+            return self.source_to_code(self.get_data(self.path), self.path)
+
+    return importlib.util.spec_from_loader(name, SourceOnly(name, path))
+
+
 def load_sibling(filename: str, module_name: str):
     """A script of this directory, loaded by its path: hyphenated names cannot be imported, and under python3 -I
     this directory is not on sys.path, so a planted module cannot stand in for it (dependency-audit.py's pattern)."""
     path = os.path.join(SCRIPTS_DIR, filename)
-    spec = importlib.util.spec_from_file_location(module_name, path)
-    if spec is None or spec.loader is None:
-        raise ImportError(f"cannot load {path}")
+    spec = _source_spec(module_name, path)
     module = importlib.util.module_from_spec(spec)
-    # No __pycache__ in the plugin's directory: an installed plugin is read-only content.
-    previous, sys.dont_write_bytecode = sys.dont_write_bytecode, True
-    try:
-        spec.loader.exec_module(module)
-    finally:
-        sys.dont_write_bytecode = previous
+    spec.loader.exec_module(module)
     return module
 
 
@@ -400,6 +412,9 @@ def load_sibling(filename: str, module_name: str):
 # (terraform) and the report helpers (osv); each has one binding here, so a patch of it reaches every caller.
 audit = load_sibling("dependency-audit.py", "ifs_dependency_audit")
 osv, terraform = audit.osv, audit.terraform
+# The platform layer (core/platform), the one instance the shared module loaded: scanner processes and their limits,
+# trusted launchers, private files, links and opening paths below a root. WINDOWS selects the Windows branches.
+platform, WINDOWS = osv.platform, osv.WINDOWS
 Stop, NotRun = osv.Stop, osv.NotRun
 shown, one_line, inside, mib, withheld = osv.shown, osv.one_line, osv.inside, osv.mib, osv.withheld
 
@@ -511,24 +526,13 @@ def supported(version: tuple) -> bool:
 
 
 def trusted_file(path: str) -> bool:
-    """Whether a launcher (after its links) and the directory holding it belong to the user or to root and no one
-    else can write them: anyone who could would choose the code the gate runs."""
-    for target in (path, os.path.dirname(path)):
-        try:
-            st = os.stat(target)
-        except OSError:
-            return False
-        if st.st_uid not in (0, os.geteuid()) or st.st_mode & 0o002 or (st.st_mode & 0o020 and not admin_group(st)):
-            return False
-    return True
-
-
-def admin_group(st) -> bool:
-    """Whether a group-writable entry's group is macOS's admin group (gid 80). Homebrew's prefix (/opt/homebrew/bin,
-    where its cfn-guard and checkov links live) is writable by that group by design; its members are administrators,
-    who can change any file through sudo already, so trusting it opens the launcher to no one who could not already
-    choose the code the gate runs. Any other group-writable entry is refused."""
-    return sys.platform == "darwin" and st.st_gid == 80 and stat.S_ISDIR(st.st_mode)
+    """Whether a launcher (after its links) and the directory holding it belong to the user or to an administrator
+    and no one else can write them: anyone who could would choose the code the gate runs. The platform layer's rule
+    (ownership.trusted_file): on POSIX the user or root, no other-writable bit, and a group-writable entry only for a
+    directory of macOS's admin group (gid 80), Homebrew's prefix (/opt/homebrew/bin, where its cfn-guard and checkov
+    links live), whose members are administrators already; on Windows the user, SYSTEM, Administrators or
+    TrustedInstaller as owner and no write-class right for any other SID."""
+    return platform.ownership.trusted_file(path)
 
 
 def find_launcher(name: str, repo: str, environ, extra_dirs: list, remedy: str, switch: str) -> str:
@@ -538,11 +542,13 @@ def find_launcher(name: str, repo: str, environ, extra_dirs: list, remedy: str, 
     where the tool is installed); it can only remove the tool, never name another one."""
     if environ.get(switch, "").strip().lower() == "off":
         raise NotRun(f"{name} disabled by {switch}=off", f"unset {switch}, or {remedy}")
-    entries = [e for e in environ.get("PATH", "").split(os.pathsep) if os.path.isabs(e)]
-    entries += extra_dirs
+    entries = platform.commands.path_entries(environ.get("PATH", ""))[0]  # unquoted, absolute entries only
+    entries += [e for e in extra_dirs if os.path.isabs(e)]  # an unexpanded "~" (Windows) would read the cwd
     refused = []
-    for entry in dict.fromkeys(entries):
-        candidate = os.path.join(entry, name)
+    # The names a launcher may have: the bare name on POSIX; on Windows the name with the fixed suffixes .exe, .com,
+    # .cmd and .bat (never PATHEXT, which a repository's settings could set), as the platform layer tries them.
+    for entry, candidate in ((e, os.path.join(e, n)) for e in dict.fromkeys(entries)
+                             for n in platform.commands.candidates(name)):
         if not os.path.isfile(candidate) or not os.access(candidate, os.X_OK):
             continue
         real = os.path.realpath(candidate)
@@ -565,7 +571,12 @@ def find_checkov(repo: str, environ) -> str:
 
 def private_environ(launcher: str, private: dict) -> dict:
     """A scanner's environment, built from nothing: PATH (the launcher's directory, /usr/bin and /bin) and a private,
-    empty HOME, XDG directories and TMPDIR, so nothing of the caller's configuration or credentials reaches it."""
+    empty HOME, XDG directories and TMPDIR, so nothing of the caller's configuration or credentials reaches it. On
+    Windows the platform layer's minimal environment (childenv.build: SystemRoot, PATH of the launcher's directory
+    and the system directories, a private TEMP and TMP, and USERPROFILE, APPDATA and LOCALAPPDATA in the private
+    home), with the same private XDG directories."""
+    if WINDOWS:
+        return windows_environ(launcher, private, None)
     path = list(dict.fromkeys([os.path.dirname(launcher), "/usr/bin", "/bin"]))
     return {"PATH": os.pathsep.join(path), "HOME": private["home"], "XDG_CONFIG_HOME": private["config"],
             "XDG_CACHE_HOME": private["cache"], "XDG_DATA_HOME": private["data"], "TMPDIR": private["tmp"]}
@@ -577,8 +588,17 @@ def child_environ(launcher: str, private: dict) -> dict:
     clone module sources, and without CKV_SKIP_PACKAGE_UPDATE_CHECK=true it asks PyPI for a newer release; it runs
     git, uname and file by name through PATH. CHECKOV_TERRAFORM_ALLOWED_MODULE_PREFIXES=none does nothing on 3.3.19
     and, read in the 3.4.11 source, allows no module source prefix there."""
+    if WINDOWS:
+        return windows_environ(launcher, private, "checkov")  # childenv adds Checkov's three variables
     return dict(private_environ(launcher, private), CKV_SKIP_PACKAGE_UPDATE_CHECK="true",
                 DOWNLOAD_EXTERNAL_MODULES="false", CHECKOV_TERRAFORM_ALLOWED_MODULE_PREFIXES="none")
+
+
+def windows_environ(launcher: str, private: dict, tool) -> dict:
+    """The Windows form of private_environ (tool None) and child_environ (tool "checkov")."""
+    xdg = {"XDG_CONFIG_HOME": private["config"], "XDG_CACHE_HOME": private["cache"], "XDG_DATA_HOME": private["data"]}
+    return platform.childenv.build(tool or "cfn-guard", [os.path.dirname(launcher)], private["tmp"],
+                                   home=private["home"], extra=xdg)
 
 
 def private_run_dirs(work: str, label: str) -> dict:
@@ -602,117 +622,71 @@ def log_paths(repo: str, label: str) -> tuple:
             with contextlib.suppress(OSError):
                 os.unlink(os.path.join(directory, name[:-4] + suffix))
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S")
-    fd, out = tempfile.mkstemp(dir=directory, prefix=f"run-{stamp}-{label}-", suffix=".out")  # 0600, a new name
-    os.close(fd)
+    out = osv.new_private_file(directory, f"run-{stamp}-{label}-", ".out")  # the user's alone, a new name
     err = out[:-4] + ".err"
-    os.close(os.open(err, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600))
+    osv.new_private_sibling(err)
     return out, err
 
 
 def run_child(argv: list, cwd: str, env: dict, timeout: float, out: str, err: str, remedy: str = INSTALL_REMEDY,
               limit: int = MAX_OUTPUT_BYTES) -> tuple:
-    """(exit code or 'time limit' or 'output limit', standard output bytes). The child gets an argument list and no
-    shell, closed standard input, its own process group, and a file size limit of `limit` (RLIMIT_FSIZE), so
-    neither output file can grow past it between two checks; an output that reaches the limit is an output limit,
-    since it may have been cut there; it writes to two private files,
-    never to a pipe a surviving grandchild could hold open. At the time limit, or when either output passes `limit`,
-    the whole group is killed; what the child left running in its group is killed before the child is reaped. Both
-    outputs are checked again after it ends. The one place this module starts a scanner (Checkov and cfn-guard)."""
-    flags = os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
-    out_fd, err_fd = os.open(out, flags), os.open(err, flags)
-
-    def bounded() -> None:  # in the child, between fork and exec: no thread runs there
-        _soft, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
-        cap = limit if hard == resource.RLIM_INFINITY else min(limit, hard)
-        resource.setrlimit(resource.RLIMIT_FSIZE, (cap, hard))
-        limit_memory()
-
+    """(exit code or 'time limit' or 'output limit', standard output bytes). The one place this module starts a
+    scanner (Checkov and cfn-guard), through the platform layer's process control (core/platform/process.py): an
+    argument list and no shell, closed standard input, the two private files `out` and `err` for its outputs, never a
+    pipe a surviving grandchild could hold open, and the whole tree ended at a limit and after the run. An output
+    that reaches `limit` is an output limit, since it may have been cut there. The limits, per host:
+    - time: `timeout` seconds of wall time on both hosts
+    - output: `limit` bytes per output, checked while it runs and after; on POSIX also the child's file size limit
+      (RLIMIT_FSIZE), so neither output file grows past it between two checks; a Windows job has no file size limit,
+      so there the size checks and reading at most `limit` bound it
+    - memory: MAX_SCANNER_MEMORY, as RLIMIT_DATA on POSIX where the platform accepts it (Linux; macOS refuses to
+      lower it, a documented residual) and as the job's per-process and job commit limits on Windows
+    - the tree: on POSIX its own session and process group, killed at a limit while the child is unreaped so the id is
+      still its group's, and after it ends for what it left in the group, with or without os.waitid; on Windows a Job
+      object it is assigned to before it runs, terminated at a limit and after the run, and with kill-on-close when this
+      process dies"""
+    if WINDOWS and platform.commands.batch_kind(argv[0]) == "batch":
+        # A .cmd or .bat launcher runs through cmd.exe: only arguments free of what cmd.exe interprets reach it.
+        try:
+            argv = platform.commands.argv(platform.commands.Tool(argv[0], "batch"), argv[1:])
+        except platform.Refused as exc:
+            raise NotRun(f"{os.path.basename(argv[0])} not started", f"{shown(exc)}: install it as an executable "
+                                                                     f"(.exe), or {remedy}")
     try:
-        try:
-            # Argument list of a launcher found outside the repository and fixed flags, no shell, a built environment
-            # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit
-            proc = subprocess.Popen(  # nosec B603 - argument list, a launcher outside the repository, fixed flags
-                argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=out_fd, stderr=err_fd, env=env,
-                start_new_session=True, preexec_fn=bounded)
-        except (OSError, subprocess.SubprocessError) as exc:
-            why = exc.strerror if isinstance(exc, OSError) else str(exc)
-            raise NotRun(f"{os.path.basename(argv[0])} did not start", f"{shown(argv[0])} ({why}): {remedy}")
-        deadline, code, state = time.monotonic() + timeout, None, "running"
-        try:
-            while True:
-                state = child_state(proc)
-                if state != "running":
-                    break
-                over = "output limit" if max(os.fstat(out_fd).st_size, os.fstat(err_fd).st_size) >= limit \
-                    else "time limit" if time.monotonic() > deadline else None
-                if over:
-                    # Not yet reaped, so its id is still its group's: the kill cannot reach another process.
-                    with contextlib.suppress(OSError):
-                        os.killpg(proc.pid, signal.SIGKILL)
-                    proc.wait()
-                    code = over
-                    break
-                time.sleep(0.1)
-        except BaseException:
-            # The scan's own deadline (or an interrupt) ended the wait: the group goes with it while the child is
-            # unreaped, so nothing of the run outlives the scan.
-            if state != "reaped":
-                with contextlib.suppress(OSError):
-                    os.killpg(proc.pid, signal.SIGKILL)
-                with contextlib.suppress(OSError):
-                    proc.wait()
-            raise
-        if code is None:
-            if state == "unreaped":
-                # Ended and not reaped (waitid with WNOWAIT), so its group id cannot have been reused: this
-                # reaches only what the run left behind.
-                with contextlib.suppress(OSError):
-                    os.killpg(proc.pid, signal.SIGKILL)
-            # Reaped already (a platform without waitid): the group id is no longer reserved, so no group kill is
-            # sent; what the run left running is not killed there (a documented residual).
-            code = proc.wait()
-        if code not in ("time limit", "output limit") and \
-                max(os.fstat(out_fd).st_size, os.fstat(err_fd).st_size) >= limit:
-            code = "output limit"
-        os.lseek(out_fd, 0, os.SEEK_SET)
-        with os.fdopen(os.dup(out_fd), "rb") as fh:
-            data = fh.read(limit)
-    finally:
-        os.close(out_fd)
-        os.close(err_fd)
-    return code, data
+        outcome = platform.process.run(list(argv), cwd, env, timeout, output_limit=limit,
+                                       memory_bytes=MAX_SCANNER_MEMORY, stdout_path=out, stderr_path=err)
+    except platform.PlatformError as exc:
+        cause = exc.__cause__ if isinstance(exc.__cause__, OSError) else exc
+        why = cause.strerror if isinstance(cause, OSError) and cause.strerror else str(cause)
+        raise NotRun(f"{os.path.basename(argv[0])} did not start", f"{shown(argv[0])} ({why}): {remedy}")
+    record_leftover(os.path.basename(argv[0]), outcome)
+    return (outcome.returncode if outcome.status == "exited" else outcome.status), outcome.stdout
 
 
-HAS_WAITID = hasattr(os, "waitid") and hasattr(os, "WNOWAIT")
-# The memory a scanner may allocate (its data segment, RLIMIT_DATA): a hostile input that makes it allocate without
-# end (a YAML alias bomb) ends in a MemoryError, unreadable output and a root not scanned, instead of exhausting the
-# host. Linux enforces the limit; macOS refuses to lower it (setrlimit fails with "current limit exceeds maximum
-# limit", checked on macOS 27), so there the time and output limits are the only bounds (a documented residual).
+# What a run's process teardown could not end or check (process.Outcome.leftover; Windows only, POSIX reports
+# none), one "<tool>: <what>" sentence per run, collected over one scan or baseline run (bounded_run empties it
+# before the work and copies it into the result, so a not-run result carries it too). Each is a warning on the
+# report and in its JSON, never a status: the run's own result stands. It is also written to standard error as it
+# happens, so an exit that prints no report (a gate not recorded, a time limit) does not drop it.
+WARNINGS: list = []
+
+
+def record_leftover(tool: str, outcome) -> None:
+    """Adds the outcome's leftover to WARNINGS and standard error (process.report_leftover, the one reporter)."""
+    platform.process.report_leftover("iac-scan", WARNINGS, tool, outcome)
+
+
+def warning_lines(result: dict) -> list:
+    """The report's warning lines, after its status line."""
+    return [f"Warning: {w}" for w in result.get("warnings", [])]
+
+
+# The memory a scanner may allocate (its data segment, RLIMIT_DATA on POSIX; the job's commit limits on Windows): a
+# hostile input that makes it allocate without end (a YAML alias bomb) ends in a MemoryError, unreadable output and a
+# root not scanned, instead of exhausting the host. Linux enforces the limit; macOS refuses to lower it (setrlimit
+# fails with "current limit exceeds maximum limit", checked on macOS 27), so there the time and output limits are the
+# only bounds (a documented residual).
 MAX_SCANNER_MEMORY = 4 * 1024 * 1024 * 1024
-
-
-def limit_memory() -> None:
-    """Lowers RLIMIT_DATA to MAX_SCANNER_MEMORY where the platform accepts it (run in the scanner child)."""
-    try:
-        _soft, hard = resource.getrlimit(resource.RLIMIT_DATA)
-        cap = MAX_SCANNER_MEMORY if hard == resource.RLIM_INFINITY else min(MAX_SCANNER_MEMORY, hard)
-        resource.setrlimit(resource.RLIMIT_DATA, (cap, hard))
-    except (ValueError, OSError):
-        pass
-
-
-def child_state(proc) -> str:
-    """"running", "unreaped" (ended, its process id, also its group's id, still reserved) or "reaped". It asks
-    without reaping (waitid with WNOWAIT) where the platform has it; where it does not (the Python 3.9 of macOS has
-    no os.waitid), poll() reaps the child, and run_child then sends no group kill, because after the reap the id
-    could belong to another process group."""
-    if HAS_WAITID:
-        try:
-            done = os.waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOWAIT | os.WNOHANG) is not None
-        except ChildProcessError:
-            return "reaped"
-        return "unreaped" if done else "running"
-    return "running" if proc.poll() is None else "reaped"
 
 
 class Scanner:
@@ -879,25 +853,54 @@ class RevisionSource(Source):
         target = posixpath.normpath(posixpath.join(posixpath.dirname(rel), pointer)) if pointer else ".."
         if os.path.isabs(pointer) or "\0" in pointer or target == ".." or target.startswith("../"):
             return None  # not written: the tree builder lists it as a link that leaves the revision
+        if WINDOWS:
+            # A link is written by path there (below), so its name and its target's are admitted first, as the
+            # dependency audit admits a revision's names (tree_name_refusal: no "\\", ":", reserved or short-name
+            # component), before any directory is made: a component such as "a\\..\\..\\x", which git keeps as one
+            # name, would otherwise be read by Windows as three and make directories outside the scratch directory.
+            refusal = (audit.tree_name_refusal(rel, self.directory, windows=True)
+                       or audit.tree_name_refusal(target, self.directory, windows=True))
+            if refusal:
+                return f"it cannot be written on Windows (the link or its target {refusal})"
         if target in self.entries:
             self.fetch(target)
         elif self.has_dir(target):
+            if WINDOWS:
+                # A copy holds one file: a link to a directory cannot be one, and Checkov walks no directory link.
+                return "a link to a directory (Checkov does not walk it)"
             with contextlib.suppress(OSError):
-                os.close(open_dirs(self.directory, target.split("/"), create=True))
+                make_dirs(self.directory, target.split("/"))
         try:
-            parent = open_dirs(self.directory, parts[:-1], create=True)
+            if WINDOWS:
+                # A private copy of the file the link points at inside the directory, verified by size and SHA-256
+                # (the platform layer's link_or_copy), since creating a link needs Developer Mode or elevation. It
+                # is created by path: Windows has no descriptor-relative open, the parents were just made below a
+                # private directory that holds only what this run wrote, and a git tree has no entry below a link.
+                make_dirs(self.directory, parts[:-1])
+                platform.secure_fs.link_or_copy(pointer, os.path.join(self.directory, *parts), self.directory)
+            else:
+                # The link itself, created relative to its parent's descriptor, every parent opened (and made)
+                # without following a link (open_dirs), as write() places a blob.
+                fd = open_dirs(self.directory, parts[:-1], create=True)
+                try:
+                    platform.secure_fs.link_or_copy(pointer, parts[-1], self.directory, dir_fd=fd)
+                finally:
+                    os.close(fd)
         except OSError as exc:
-            return f"it cannot be written ({exc.strerror})"
-        try:
-            os.symlink(pointer, parts[-1], dir_fd=parent)
-        except OSError as exc:
-            return f"it cannot be written ({exc.strerror})"
-        finally:
-            os.close(parent)
+            return f"it cannot be written ({os_why(exc)})"
         return None
 
     def write(self, parts: list, data: bytes):
-        """Writes one blob under the directory, every parent opened by open_dirs, so no write leaves it."""
+        """Writes one blob under the directory, every parent opened by open_dirs, so no write leaves it; on Windows,
+        which has no descriptor-relative open, through the platform layer's handle-based open below the directory
+        (a new private file, no link or reparse point on the way)."""
+        if WINDOWS:
+            try:
+                with platform.safe_open.open_below(self.directory, "/".join(parts), "xb", create_dirs=True) as fh:
+                    fh.write(data)
+            except OSError as exc:
+                return f"it cannot be written ({os_why(exc)})"
+            return None
         try:
             parent = open_dirs(self.directory, parts[:-1], create=True)
         except OSError as exc:
@@ -1162,6 +1165,26 @@ def open_dirs(directory: str, parts: list, create: bool = False) -> int:
     return fd
 
 
+def os_why(exc: OSError) -> str:
+    """The reason an OSError gives: its strerror, or its text for one without (the platform layer's refusals)."""
+    return exc.strerror or str(exc)
+
+
+def make_dirs(directory: str, parts: list) -> None:
+    """Makes directory/parts[0]/.../parts[-1] (0700): every component opened by open_dirs on POSIX, so none is
+    followed when it is a link; on Windows, which has no descriptor-relative open, by path below a private
+    directory that holds no link (only this run writes it, and it writes copies, never links), once the components
+    pass the Windows admission of a revision's names (the dependency audit's tree_name_refusal, the platform
+    layer's _winpath rules): os.path.join would let a drive or a "\\" in a component name a directory elsewhere."""
+    if WINDOWS:
+        refusal = audit.tree_name_refusal("/".join(parts), directory, windows=True) if parts else None
+        if refusal:
+            raise OSError(errno.EINVAL, f"{'/'.join(parts)} {refusal}")
+        os.makedirs(os.path.join(directory, *parts), mode=0o700, exist_ok=True)
+        return
+    os.close(open_dirs(directory, parts, create=True))
+
+
 def read_inside(directory: str, rel: str, limit: int):
     """(bytes or None, why not) of the regular file `rel` under `directory`: the one reader of repository and
     assembly files. Every parent is opened by open_dirs and the file itself without following a link, so a parent
@@ -1169,6 +1192,16 @@ def read_inside(directory: str, rel: str, limit: int):
     parts = rel.split("/")
     if os.path.isabs(rel) or any(p in ("", ".", "..") for p in parts) or "\0" in rel:
         return None, "a path that would leave the tree"
+    if WINDOWS:
+        # No descriptor-relative open on Windows: the platform layer opens every directory from the drive root
+        # down without following a reparse point and refuses any (a link, a junction) on the way or at the file.
+        try:
+            with platform.safe_open.open_below(directory, rel, "rb") as fh:
+                return read_fd(os.dup(fh.fileno()), limit)
+        except platform.Refused:
+            return None, "a parent directory or the file is a link"
+        except OSError as exc:
+            return None, f"it cannot be opened ({os_why(exc)})"
     try:
         parent = open_dirs(directory, parts[:-1])
     except OSError as exc:
@@ -1190,6 +1223,13 @@ class TimeUp(NotRun):
 
 
 EXPIRED = [False]  # set once the supervising timer has fired: every later check_time fails at once
+# Gate records being written (record): while one is, the supervising timer's TimeUp is held (DEFERRED) and raised once
+# it is written. gates.json and its sidecar are two replaces, and an exception between them left the pair out of step,
+# which every later reader refuses as "changed outside record-gate" (Windows run 4).
+RECORDING = [0]
+DEFERRED = [False]
+RUN_LIMIT = ("the run reached its total limit: raise --total-timeout, the limit of the whole run, or scan fewer "
+             "roots with --root")
 FINALIZE_RESERVE_SECONDS = 60  # of --total-timeout, kept for rendering, attaching and recording the gates
 STALLED_OUTPUT_SECONDS = 1  # the outcome line on standard error after a stdout that stopped taking the report
 
@@ -1218,9 +1258,15 @@ def supervised(deadline: float):
     reporting in main, the interpreter's shutdown flush of stdout) answers to no timer, a documented residual."""
     def expire(_signum, _frame):
         EXPIRED[0] = True
-        raise TimeUp("time limit", "the run reached its total limit: raise --total-timeout, the limit of the whole "
-                                   "run, or scan fewer roots with --root")
-    EXPIRED[0] = False
+        if RECORDING[0]:  # a gate record is half written: record raises this once it is whole
+            DEFERRED[0] = True
+            return
+        raise TimeUp("time limit", RUN_LIMIT)
+    if WINDOWS:
+        with supervised_windows(deadline, expire):
+            yield
+        return
+    EXPIRED[0] = DEFERRED[0] = False
     previous = signal.signal(signal.SIGALRM, expire)
     try:
         left = deadline - time.monotonic()
@@ -1231,7 +1277,66 @@ def supervised(deadline: float):
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
         signal.signal(signal.SIGALRM, previous)
-        EXPIRED[0] = False  # the phase is over: what runs after it answers to its own deadline
+        EXPIRED[0] = DEFERRED[0] = False  # the phase is over: what runs after it answers to its own deadline
+
+
+@contextlib.contextmanager
+def supervised_windows(deadline: float, expire):
+    """supervised() where there is no SIGALRM or interval timer (Windows): a timer thread that, at the deadline,
+    marks the expiry and raises SIGINT (signal.raise_signal), whose handler (set for the block) raises TimeUp in the
+    main thread; a real Ctrl+C in the block still reaches the previous handler. Raising the signal, unlike
+    _thread.interrupt_main, also sets the event CPython's waits on the main thread watch (time.sleep, a lock or
+    thread join with a timeout), so those end at once. A call blocked in the system (a pipe read from git) ends
+    first, and the interrupt is seen when the main thread next runs Python code: a documented residual, bounded by
+    that call's own limit."""
+    fired = threading.Event()
+    done = threading.Event()  # set once the block has ended: timer.cancel() cannot stop a fire() already
+    # running, so fire() itself must refuse to raise into whatever now holds SIGINT (the restored previous
+    # handler, or the next block's own interrupt()) once the block it was timing is no longer there to catch it.
+
+    def interrupt(signum, frame):
+        if fired.is_set():
+            if done.is_set():  # the block that would catch TimeUp has already returned: fire() passed the
+                # done check before this flipped, and its SIGINT is only handled now, inside this block's own
+                # teardown. Record the expiry for visibility, but never raise into the restore below or into
+                # whatever runs next — that is exactly the leak this function exists to stop.
+                EXPIRED[0] = True
+                return
+            return expire(signum, frame)  # returns only while a gate record is written (deferred)
+        handler = previous if callable(previous) else signal.default_int_handler
+        return handler(signum, frame)
+
+    def fire():
+        fired.set()
+        if done.is_set():  # the block already ended: a late fire is a no-op, not a SIGINT into the next phase
+            return
+        signal.raise_signal(signal.SIGINT)
+
+    EXPIRED[0] = DEFERRED[0] = False
+    previous = signal.signal(signal.SIGINT, interrupt)
+    timer = threading.Timer(max(0.0, deadline - time.monotonic()), fire)
+    timer.daemon = True
+    started = False  # whether timer.start() ran: an unstarted threading.Timer raises RuntimeError on join()
+    try:
+        if deadline - time.monotonic() <= 0:
+            expire(None, None)  # already past: raises TimeUp before the timer (never started) is torn down
+        timer.start()
+        started = True
+        yield
+    finally:
+        done.set()  # checked by fire() and interrupt() before they raise: set before the timer is torn down
+        try:
+            timer.cancel()
+            if started:
+                timer.join(1.0)  # bounded: a fire() already past the done check above returns at once; one
+                # still mid-raise_signal finishes within the join and its signal lands on interrupt(), which
+                # itself now never raises once done is set — so nothing here can escape this inner try
+        finally:
+            # Restore the handler and reset the deferral state on every exit from this block — a deadline
+            # already past on entry (expire() above), or a TimeUp raised by the yielded code — so a later
+            # phase never inherits a stale SIGINT handler or a stale EXPIRED/DEFERRED flag.
+            signal.signal(signal.SIGINT, previous)
+            EXPIRED[0] = DEFERRED[0] = False
 
 
 class Tree:
@@ -1412,21 +1517,19 @@ class Tree:
         self.excluded[rel] = (why, True)
 
     def seal(self) -> None:
-        """Read-only before Checkov runs: a scanner that wanted to write into it (module downloads do) cannot."""
-        for current, dirs, files in os.walk(self.dest, topdown=False):
-            for name in files:
-                os.chmod(os.path.join(current, name), 0o400)
-            os.chmod(current, 0o500)
+        """Read-only before Checkov runs: a scanner that wanted to write into it (module downloads do) cannot. The
+        platform layer's read-only tree: files 0400 and directories 0500 on POSIX, a read-only DACL for the user on
+        Windows, where mode bits set only the read-only attribute and leave directories writable."""
+        platform.secure_fs.make_read_only_tree(self.dest)
 
     def digest(self) -> str:
         return sha256("".join(f"{rel}\0{digest}\n" for rel, digest in sorted(self.files.items())).encode("utf-8"))
 
 
 def remove_tree(path: str) -> None:
-    """Removes a sealed tree: its directories are made writable again first."""
-    for current, _dirs, _files in os.walk(path):
-        with contextlib.suppress(OSError):
-            os.chmod(current, 0o700)
+    """Removes a sealed tree: its read-only protection is released first (Tree.seal; on POSIX its directories
+    0700 again, on Windows the private descriptor back on every object), so its entries can be deleted."""
+    platform.secure_fs.release_read_only_tree(path)
     shutil.rmtree(path, ignore_errors=True)
 
 
@@ -1549,10 +1652,11 @@ def suppression(rel: str, line: int, tool: str, form: str, check, reason) -> dic
 
 def source_suppressions(rel: str, data: bytes) -> list:
     """The suppressions a Terraform or CloudFormation file writes: inline skip comments, and the Metadata forms of
-    CloudFormation (YAML read line by line by indentation, JSON parsed)."""
+    CloudFormation (YAML read line by line by indentation, JSON parsed). A line may end in CRLF (a checkout with
+    git's core.autocrlf, the Windows default): the CR is not part of the line, as in yaml_scalars."""
     text = data.decode("utf-8", "replace")
     found = []
-    lines = text.split("\n")
+    lines = [line.rstrip("\r") for line in text.split("\n")]
     for n, line in enumerate(lines, 1):
         for m in INLINE_SKIP_RE.finditer(line):
             found.append(suppression(rel, n, "checkov", "inline", m.group(2), m.group(3)))
@@ -2108,6 +2212,21 @@ def user_key(repo: str) -> bytes:
     elsewhere. A key file that is not the user's own regular 0600 file of 32 bytes stops the scan."""
     directory = osv.private_dir(os.path.join(osv.state_home(), "iac-scan"), repo, "scanner output directory")
     path = os.path.join(directory, "occurrence.key")
+    if WINDOWS:
+        # Mode bits and st_uid say nothing there: the key is created with the private descriptor and read through
+        # the handle the platform layer validated (owner, access-control list, one link).
+        with contextlib.suppress(FileExistsError):
+            with platform.secure_fs.create_private_file(path) as fh:
+                fh.write(os.urandom(32))
+        try:
+            data = platform.secure_fs.read_private(path, 33)
+        except OSError as exc:
+            raise NotRun("occurrence key unreadable", f"{shown(path)} is not your own private file of 32 bytes "
+                                                      f"({shown(os_why(exc))}): remove it, then run again")
+        if len(data) != 32:
+            raise NotRun("occurrence key unreadable", f"{shown(path)} is not your own private file of 32 bytes: "
+                                                      "remove it, then run again")
+        return data
     flags = getattr(os, "O_NOFOLLOW", 0)
     with contextlib.suppress(FileExistsError):
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | flags, 0o600)
@@ -2120,7 +2239,8 @@ def user_key(repo: str) -> bytes:
     with os.fdopen(fd, "rb") as fh:
         st = os.fstat(fh.fileno())
         data = fh.read(33)
-    if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid() or st.st_mode & 0o077 or len(data) != 32:
+    if not stat.S_ISREG(st.st_mode) or st.st_uid != platform.ownership.current_user() or st.st_mode & 0o077 \
+            or len(data) != 32:
         raise NotRun("occurrence key unreadable", f"{shown(path)} is not your own 0600 file of 32 bytes: remove "
                                                   "it, then run again")
     return data
@@ -2163,7 +2283,7 @@ def base_usable(base) -> bool:
     return base is not None and (base.get("absent") or (base["scanned"] and base["coverage"] == "complete"))
 
 
-SECRET_PREFIX = "CKV_SECRET_"
+SECRET_PREFIX = "CKV_SECRET_"  # nosec B105 - a Checkov check-id prefix, not a credential
 
 
 def scan_acceptance(value: str) -> dict:
@@ -2364,7 +2484,7 @@ def root_text(item: dict) -> str:
 
 
 def render_text(result: dict) -> str:
-    lines = [result["status_line"]]
+    lines = [result["status_line"], *warning_lines(result)]
     if result["status"] == "not-run":
         lines.append(f"Report: attempt {result.get('attempt', '-')} on snapshot {result['snapshot'][:12]}; stack "
                      f"{result['stack']}")
@@ -2452,7 +2572,8 @@ def json_root(side) -> dict | None:
 def render_json(result: dict) -> bytes:
     body = {"schema": REPORT_SCHEMA, "snapshot": result["snapshot"], "attempt": result.get("attempt"),
             "stack": result["stack"], "stacks": result.get("stacks", result["stack"].split(",")),
-            "status": result["status"], "status_line": result["status_line"]}
+            "status": result["status"], "status_line": result["status_line"],
+            "warnings": [cut(w, 1000) for w in result.get("warnings", [])]}
     if result["status"] == "not-run":
         body["problem"] = [cut(p, 1000) for p in result["problem"]]
     else:
@@ -3050,7 +3171,19 @@ def gate_reason(result: dict) -> str | None:
 
 
 def record(snap, directory: str, status: str, command: str, reason=None, name: str = GATE_NAME) -> tuple:
-    return audit.record_gate(snap, directory, status, command, reason, name=name)
+    """record-gate, which the supervising timer never stops halfway: gates.json and its sidecar are written by two
+    replaces, and a TimeUp between them would leave a record every reader refuses (fail closed, so the gate could
+    never be read again on that snapshot). A limit reached meanwhile is raised once the record is whole, so the phase
+    still ends at it, as when the limit lands just after a record (bounded_run)."""
+    RECORDING[0] += 1
+    try:
+        outcome = audit.record_gate(snap, directory, status, command, reason, name=name)
+    finally:
+        RECORDING[0] -= 1
+    if DEFERRED[0] and not RECORDING[0]:
+        DEFERRED[0] = False
+        raise TimeUp("time limit", RUN_LIMIT)
+    return outcome
 
 
 def command_line(args, directory: str) -> str:
@@ -3115,24 +3248,57 @@ def print_recorded(result: dict, said: str, render) -> int:
     """Prints the report of a result whose final gate record is written; its exit code. The mark tells bounded_run
     that a limit stopping this output (a stdout nobody drains) stops a finished run, whose recorded result stands."""
     result["recorded"] = said
-    sys.stdout.write(render(result))
-    print(one_line(said))
-    sys.stdout.flush()  # under the finishing's timer: a stalled stdout is caught here, not at interpreter shutdown
+    text = render(result) + one_line(said) + "\n"
+    if WINDOWS:
+        write_stdout_interruptibly(text)
+    else:
+        sys.stdout.write(text)
+        sys.stdout.flush()  # under the finishing's timer: a stalled stdout is caught here, not at interpreter shutdown
     return result_code(result)
+
+
+def write_stdout_interruptibly(text: str) -> None:
+    """The report written to stdout and flushed where the finishing's timer can stop it on Windows. There the
+    timer interrupts the main thread only when it next runs Python code (supervised_windows), and a write to a pipe
+    nobody drains never returns, so the main thread would wait without bound; here the write runs in a daemon
+    thread while the main thread waits in short joins, where the interrupt is seen. On a TimeUp the blocked thread
+    is left behind and bounded_run ends the process with os._exit (exit_past_stdout); an error of the write (a
+    closed reader) is raised in the main thread, as the direct write raises it on POSIX."""
+    failed: list = []
+
+    def write() -> None:
+        try:
+            sys.stdout.write(text)
+            sys.stdout.flush()
+        except BaseException as exc:  # handed to the main thread, which raises it
+            failed.append(exc)
+
+    writer = threading.Thread(target=write, name="report-writer", daemon=True)
+    writer.start()
+    while writer.is_alive():
+        writer.join(0.05)
+    if failed:
+        raise failed[0]
 
 
 def exit_past_stdout(line: str, code: int) -> None:
     """Ends the process with `code`, `line` on standard error, for a run whose recorded result's report its stdout
     stopped taking (a pipe nobody drains, a closed reader). Writing the line to that stdout would block or fail
     again, and its pending buffer would block the interpreter's shutdown flush without bound, so the line goes to
-    standard error under a short timer of its own (standard error may be the same stalled pipe: best-effort) and
-    os._exit ends the process without flushing stdout. Nothing is lost: the gates are recorded, the scratch
-    directory is removed, the script registers no exit handlers, and a lock it held is released by the system."""
-    try:
-        with supervised(time.monotonic() + STALLED_OUTPUT_SECONDS):
+    standard error, best-effort, and os._exit ends the process without flushing stdout. Standard error may be the
+    same stalled pipe, and on Windows no timer interrupts a blocked pipe write (supervised_windows), so the line is
+    written by a daemon thread the main thread waits for until STALLED_OUTPUT_SECONDS have passed and no longer; a
+    write still blocked then is left behind, and os._exit ends the process with it. Nothing is lost: the gates are
+    recorded, the scratch directory is removed, the script registers no exit handlers, and a lock it held is
+    released by the system."""
+
+    def write() -> None:
+        with contextlib.suppress(OSError, ValueError):  # a closed or broken standard error: the line is best-effort
             print(line, file=sys.stderr, flush=True)
-    except (TimeUp, OSError, ValueError):
-        pass
+
+    writer = threading.Thread(target=write, name="stalled-output-line", daemon=True)
+    writer.start()
+    writer.join(STALLED_OUTPUT_SECONDS)
     os._exit(code)
 
 
@@ -3271,6 +3437,7 @@ def bounded_run(args, snap, prepare, work, finishing, what: str) -> int:
     never green for a run that did not finish."""
     started = time.monotonic()
     args.work_deadline = work_deadline(started, args.total_timeout)
+    del WARNINGS[:]
     limit = f"{what}: not run (time limit: the run reached --total-timeout while it "
     try:
         with supervised(args.work_deadline):
@@ -3292,7 +3459,8 @@ def bounded_run(args, snap, prepare, work, finishing, what: str) -> int:
     finally:
         if scratch:
             remove_tree(scratch)
-    result.update(repo=manifest["repo"], stacks=list(args.stack), command=command_line(args, directory))
+    result.update(repo=manifest["repo"], stacks=list(args.stack), command=command_line(args, directory),
+                  warnings=list(WARNINGS))
     try:
         with supervised(started + args.total_timeout):
             return finishing(snap, directory, result)
@@ -4312,7 +4480,7 @@ def guard_template_text(item: dict) -> str:
 
 
 def guard_render_text(result: dict) -> str:
-    lines = [result["status_line"]]
+    lines = [result["status_line"], *warning_lines(result)]
     header = (f"Report: attempt {result.get('attempt', '-')} on snapshot {result['snapshot'][:12]}; stack "
               f"{result['stack']}")
     if "decision" not in result:
@@ -4356,7 +4524,8 @@ def guard_json_entry(entry: dict) -> dict:
 def guard_render_json(result: dict) -> bytes:
     body = {"schema": GUARD_SCHEMA, "snapshot": result["snapshot"], "attempt": result.get("attempt"),
             "stack": result["stack"], "stacks": result.get("stacks", result["stack"].split(",")),
-            "status": result["status"], "status_line": result["status_line"]}
+            "status": result["status"], "status_line": result["status_line"],
+            "warnings": [cut(w, 1000) for w in result.get("warnings", [])]}
     if result["status"] == "not-run" and "decision" not in result:
         body["problem"] = [cut(p, 1000) for p in result["problem"]]
     else:

@@ -194,7 +194,8 @@ and exit code.
 ### 3. Run the tests and the dependency audit while the stages work
 
 The project's tests through its own entry point (its `scripts/` wrapper, `./mvnw -q verify`,
-`./gradlew check`), and the package command when dependencies or packaging changed, run by the main
+`./gradlew check`; under PowerShell on native Windows `.\mvnw.cmd -q verify`, `.\gradlew.bat check`),
+and the package command when dependencies or packaging changed, run by the main
 conversation only. Those commands only, through the project's wrapper where it has one: never the build
 tool directly, never the application (a run script, a smoke call), never a test written for the review.
 Record each result against the snapshot:
@@ -254,7 +255,8 @@ reviewers never see it, and its entries are yours (step 4). Its first line is th
 - **not run** (exit 69): verification is incomplete (`state` adds the recorded reason). Give the user
   the category and its remedy as printed. A remedy that installs or provisions something, runs the
   build or the wrapper with network access (`./mvnw -v`, `./gradlew --version`,
-  `mvn -B dependency:tree`, `./gradlew help`, a `dependencies` task), refreshes the advisory data,
+  `mvn -B dependency:tree`, `./gradlew help`, a `dependencies` task, or their `.\mvnw.cmd` and
+  `.\gradlew.bat` forms under PowerShell), refreshes the advisory data,
   removes a refused directory or file or takes write access to it from others (`chmod go-w`), changes
   the environment (`HOME`, `TMPDIR`, `JAVA_HOME`, `MAVEN_ARGS`, a setting), changes the build (removes a
   partial-build option from `.mvn/maven.config`, a configuration of the dependency plugin's tree goal or
@@ -366,6 +368,10 @@ reads of a subagent's output file, or a placeholder Agent call (one that does no
 "reply ok"). Once every Agent call has its notification (a runner's "waiting on its own background
 work" included: that reply is final), go on to the report in the same turn, never ending a turn that
 promises it, with nothing of yours still running: the report is the review's last message.
+
+Every `Warning:` line that `iac-scan.py`, `dependency-audit.py` or `spec-external-review.py` prints (in
+the runner's `OUTPUT:` too) says that a process of the tool's run could not be ended or checked
+(Windows): show each to the user as printed, in the report; it changes no status, gate or exit code.
 
 ### 4. Merge and verify
 
