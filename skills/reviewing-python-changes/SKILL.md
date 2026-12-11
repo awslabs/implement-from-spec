@@ -96,7 +96,8 @@ Both stages review exactly the same change: pick one mode, which the preparation
   or declaration file the project has, and is partial when it holds them all, because the snapshot
   verifies only its own files and no list of files covers everything a later file could change. The remedy
   is always a snapshot of the working tree or of a commit range, never a wider `--files`
-- A pasted diff: `--diff-file <path>`, saved outside the repository (a directory from `mktemp -d`)
+- A pasted diff: `--diff-file <path>`, saved outside the repository (a private directory from
+  `python3 -I "${CLAUDE_PLUGIN_ROOT}/core/scripts/tf-scratch.py" new --slug <slug>-review`)
 - With an approved plan: `--plan ai-planning/<slug>.plan`, and the specification files in scope, with
   any other binding document (the specifications index, the architecture sections), as `--context`; the
   policy files come from the snapshot
@@ -332,6 +333,11 @@ reads of a subagent's output file, or a placeholder Agent call (one that does no
 "reply ok"). Once every Agent call has its notification (a runner's "waiting on its own background
 work" included: that reply is final), go on to the report in the same turn, never ending a turn that
 promises it, with nothing of yours still running: the report is the review's last message.
+
+Every `Warning:` line that `iac-scan.py`, `dependency-audit.py` or `spec-external-review.py` prints (in
+the runner's `OUTPUT:` too), and every entry of a non-empty `warnings` list in a `tf-scratch.py` step's
+JSON, says that a process of the tool's run could not be ended or checked (Windows): show each to the
+user as printed, in the report; it changes no status, gate or exit code.
 
 ### 4. Merge and verify
 

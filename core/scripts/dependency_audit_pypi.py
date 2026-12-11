@@ -35,7 +35,7 @@ Every file is hostile input: read through the caller's source (a working tree's 
 tree), never a file outside it (an ignored file, anything inside .git), at most osv.INPUT_LIMIT bytes each; one
 side's pass reads at most MAX_FILES distinct files and MAX_TOTAL_BYTES in all, keeps at most MAX_SIDE_PACKAGES
 packages and stops at the audit's deadline (Budget), the files read to choose the ecosystems and the input
-digests counted with the inventory's; a path that leaves the repository, through `..` or a link, is never read;
+digests counted with the inventory's; a path that leaves the repository, through `..`, a link or a second name (a hard link), is never read;
 no value read reaches a shell (there is none) or a report without passing its grammar; where a package came from
 is a fixed phrase (source_phrase), never the file's text.
 TOML needs tomllib, Python 3.11 or later: on an older interpreter a side that holds a TOML lock file, a Pipfile

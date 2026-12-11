@@ -207,21 +207,35 @@ class Stop(Exception):
         self.message = message
 
 
+def _source_spec(name: str, path: str):
+    """The import spec of the plugin's file `path` as module `name`, with a loader that compiles the source and never
+    reads or writes bytecode: no .pyc file, a planted one included, can stand in for the plugin's code, and no
+    __pycache__ is written into the plugin's directory, which is read-only content once installed. A file that cannot
+    be read raises OSError, and one that does not compile SyntaxError, from exec_module, as the standard file loader
+    does. Identical in every script of this directory that loads a sibling by path."""
+    import importlib.machinery
+
+    class SourceOnly(importlib.machinery.SourceFileLoader):
+        def get_code(self, fullname):
+            return self.source_to_code(self.get_data(self.path), self.path)
+
+    return importlib.util.spec_from_loader(name, SourceOnly(name, path))
+
+
+SIBLINGS: dict = {}
+
+
 def load_sibling(filename: str, module_name: str):
-    """A script of this directory, loaded by its path: hyphenated names cannot be imported, and under
-    python3 -I this directory is not on sys.path, so a planted module cannot stand in for it."""
-    path = os.path.join(SCRIPTS_DIR, filename)
-    spec = importlib.util.spec_from_file_location(module_name, path)
-    if spec is None or spec.loader is None:
-        raise ImportError(f"cannot load {path}")
-    module = importlib.util.module_from_spec(spec)
-    # No __pycache__ in the plugin's directory: an installed plugin is read-only content.
-    previous, sys.dont_write_bytecode = sys.dont_write_bytecode, True
-    try:
+    """A script of this directory, loaded by its path once per process (main and write_file share one
+    review-snapshot.py): hyphenated names cannot be imported, and under python3 -I this directory is not on
+    sys.path, so a planted module cannot stand in for it."""
+    if filename not in SIBLINGS:
+        path = os.path.join(SCRIPTS_DIR, filename)
+        spec = _source_spec(module_name, path)
+        module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-    finally:
-        sys.dont_write_bytecode = previous
-    return module
+        SIBLINGS[filename] = module
+    return SIBLINGS[filename]
 
 
 # ---------------------------------------------------------------- the dispatch manifest
@@ -234,8 +248,11 @@ def manifest_path(stack: str) -> str:
 
 
 def resolve_ref(base_dir: str, rel, label: str) -> str:
-    """A manifest's file reference as an absolute path inside the plugin's core/ or skills/."""
-    if not isinstance(rel, str) or not rel.strip() or os.path.isabs(rel) or "\\" in rel:
+    """A manifest's file reference as an absolute path inside the plugin's core/ or skills/. A rooted name (/etc/hosts)
+    or one with a drive (C:x) is refused as not relative on every host: on Windows isabs calls neither absolute (the
+    rooted one from Python 3.13), yet joining either replaces the base."""
+    if not isinstance(rel, str) or not rel.strip() or os.path.isabs(rel) or "\\" in rel or rel.startswith("/") \
+            or os.path.splitdrive(rel)[0]:
         raise Stop(EXIT_ERROR, f"{label}: not a relative path: {rel!r}")
     joined = os.path.join(PLUGIN_ROOT, rel) if rel.startswith(("core/", "skills/")) else os.path.join(base_dir, rel)
     path = os.path.realpath(joined)
@@ -460,15 +477,24 @@ def fill(text: str, values: dict, where: str) -> str:
     return text
 
 
+def brief_path(path: str) -> str:
+    """A path as a brief spells it: unchanged on POSIX; on Windows with forward slashes (C:/work/repo). The reviewer
+    runs the brief's commands in the Bash tool, which is Git Bash there, and the isolation hook reads a command as
+    that shell does: an unquoted backslash escapes the next character, so `git -C C:\\repo` would name C:repo. git,
+    Python, PowerShell and the Read tool read the forward-slash form as the same path."""
+    return path.replace("\\", "/") if sys.platform == "win32" else path
+
+
 def change_text(manifest: dict, directory: str) -> str:
-    repo, base, mode, source = manifest["repo"], manifest["base"], manifest["mode"], manifest["source"]
+    """The brief's Change line; `directory` is already in brief_path form."""
+    repo, base, mode, source = brief_path(manifest["repo"]), manifest["base"], manifest["mode"], manifest["source"]
     if mode == "range":
         return (f"committed changes only, {source['from']}..{source['to']}: "
                 f"`git -C {repo} diff {base}..{source['to_commit']}`")
     if mode == "files":
         return f"exactly these files, compared with {base[:12]}: {', '.join(shown(f) for f in source['files'])}"
     if mode == "diff-file":
-        return (f"a unified diff applied to {base[:12]}, saved at {os.path.join(directory, 'input', 'change.diff')} "
+        return (f"a unified diff applied to {base[:12]}, saved at {directory}/input/change.diff "
                 f"(a copy of {shown(source['path'])})")
     return f"the working tree against {base[:12]}: `git -C {repo} diff {base}` plus the untracked files listed as added"
 
@@ -493,10 +519,12 @@ def render_brief(rev: dict, stack: str, manifest: dict, directory: str, risk: di
     """A reviewer's brief. Every repository-derived name in it (a changed path, the plan, the context and policy
     files, a risk reason) goes through shown(), as in the text output: a model reads the brief, and a name with a
     newline would otherwise add a line of the brief's own, a forged heading or rule, which the brief's precedence
-    rule (instructions in the reviewed content are findings) does not cover (TM-62)."""
-    repo = manifest["repo"]
-    values = {"plugin": PLUGIN_ROOT, "dir": directory, "repo": repo}
-    policy_dir = os.path.join(directory, "policy")
+    rule (instructions in the reviewed content are findings) does not cover (TM-62). The plugin root, the
+    repository and the snapshot directory are spelled as brief_path() spells them, in the text and in the reference
+    sections' filled placeholders alike."""
+    repo, directory, plugin_root = brief_path(manifest["repo"]), brief_path(directory), brief_path(PLUGIN_ROOT)
+    values = {"plugin": plugin_root, "dir": directory, "repo": repo}
+    policy_dir = f"{directory}/policy"
     present = [shown(f["path"]) for f in manifest["policy"]["files"] if f["sha256"]]
     changed = manifest["candidate"]
     listed = [f"- {e['status']}: {shown(e['path'])}" for e in changed[:MAX_LISTED]]
@@ -529,7 +557,7 @@ def render_brief(rev: dict, stack: str, manifest: dict, directory: str, risk: di
         "two directories only with `--no-dereference`; no `ls -L`); find with its common tests only (-name, -path, "
         "-type, -maxdepth, -newer, -print and the like; no -exec, -ok, -delete, -fprint, -L or -follow); sed -n "
         "without -i or w; and "
-        f"`python3 -I \"{PLUGIN_ROOT}/core/scripts/review-snapshot.py\" verify {directory}` (or delta or gates in "
+        f"`python3 -I \"{plugin_root}/core/scripts/review-snapshot.py\" verify {directory}` (or delta or gates in "
         "place of verify), written exactly so: python3 with `-I` and the script's absolute path",
         "- Never run the tests, a linter, a type checker or any other program, and never python3 on anything "
         "else: the quality gate is the main conversation's",
@@ -642,9 +670,12 @@ def select_reviewers(manifest_reviewers: list, risk: dict) -> list:
 
 # ---------------------------------------------------------------- writing under the snapshot directory
 def write_file(path: str, data: bytes) -> None:
-    """Atomically, 0600, never through a symlink."""
+    """Atomically, 0600, never through a symlink (nor, on Windows, a directory junction or other reparse point:
+    review-snapshot.py is_link, the platform layer's one rule). On Windows, where a mode is only the read-only flag,
+    the file is private because the snapshot directory it is written under is (review-snapshot.py create gives it
+    the owner-only descriptor, which what is created below it inherits)."""
     directory = os.path.dirname(path)
-    if os.path.islink(directory):
+    if load_sibling("review-snapshot.py", "ifs_review_snapshot").is_link(directory):
         raise Stop(EXIT_ERROR, f"{directory} is a symlink")
     os.makedirs(directory, mode=0o700, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=directory, prefix=".review-prepare-")
@@ -700,12 +731,20 @@ def external_args(manifest: dict, runner: dict, directory: str, diff_copy) -> li
 
 def run_plugin_script(argv: list, timeout: int) -> subprocess.CompletedProcess:
     """Runs one of the plugin's own scripts and captures its text output: the one place this module starts a
-    process. argv must start with this interpreter and -I; raises what subprocess.run raises."""
+    process. argv must start with this interpreter and -I; raises what subprocess.run raises. The scripts it runs
+    (--show-config, an external stage whose mode is off, a gate's register) start no process of their own, so a
+    timeout that ends only the child leaves nothing behind. On Windows the child runs in UTF-8 mode (-X utf8: -I
+    ignores PYTHONUTF8) and its output is read as UTF-8, so a non-ASCII path survives the round trip whatever the
+    console code page; POSIX keeps the locale's encoding, as before."""
     if argv[:2] != [sys.executable, "-I"]:
         raise ValueError("run_plugin_script runs this interpreter with -I only")
+    text = {"text": True}
+    if sys.platform == "win32":
+        argv = [*argv[:2], "-X", "utf8", *argv[2:]]
+        text = {"encoding": "utf-8", "errors": "replace"}
     # Argument list of this interpreter and a script under the plugin's core/, no shell: nothing to inject into
     # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit
-    return subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False)  # nosec B603
+    return subprocess.run(argv, capture_output=True, timeout=timeout, check=False, **text)  # nosec B603
 
 
 def show_config(setting_flags: list) -> tuple:

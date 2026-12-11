@@ -1,0 +1,15 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Line endings (docs/design-notes.md, "CRLF and text encodings"). A checkout with git's core.autocrlf would
+# otherwise write these files with CRLF.
+
+# Scripts that start with a #! line: a CRLF line end breaks the interpreter lookup when the file is run by its
+# #! line, and bash rejects a CRLF script outright ("set: pipefail: invalid option name").
+scripts/bedrock-gpt text eol=lf
+scripts/*.py text eol=lf
+gate/*.py text eol=lf
+deps/*.py text eol=lf
+
+# Hashed for its report label: LF keeps the digest the same on every host.
+scripts/iac_scan_map.json text eol=lf

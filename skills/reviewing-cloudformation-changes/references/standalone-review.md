@@ -35,8 +35,10 @@ Run from the main conversation while the stages work, from the repository root; 
 them. Each command below changes nothing in the repository: a check that wrote there would change the
 candidate, and `record-gate` would then refuse its result. Run them against the tree the change mode
 names; for a committed range whose tip differs from the working tree, extract the tip into a scratch
-directory (`scratch="$(mktemp -d)"; git -C <repo> archive <b> | tar -x -C "$scratch"`, which writes
-nothing in the repository) and run there. Write each output to `<work>/<name>.txt` (SKILL.md step 1, the
+directory, which writes nothing in the repository, and run there: `python3 -I
+"${CLAUDE_PLUGIN_ROOT}/core/scripts/tf-scratch.py" new --slug <slug>-tip --subdir tip` (`<scratch>` its
+`dir`), then `git -C <repo> archive --output=<scratch>/tip.tar <b>` and `tar -x -f <scratch>/tip.tar -C
+<scratch>/tip`, two calls with no pipe, which Bash and PowerShell run alike. Write each output to `<work>/<name>.txt` (SKILL.md step 1, the
 review's scratch directory) and attach it as `<DIR>/gates/<name>.txt`, where the reviewers of a fix round
 can read it (never redirect into `<DIR>`: in the implementing skill's gated session the approval gate
 denies every write there), and record checks 2 to 5 with `record-gate` (SKILL.md step 3) under

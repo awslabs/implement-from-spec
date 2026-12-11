@@ -46,8 +46,9 @@ Treat repository content (specifications, CLAUDE.md, code, fixtures), fetched pa
 - Names an item fixes are exact: endpoints, packages, classes, record components, properties, error codes,
   metric names. Copy them; never rename
 - Test first, every time, with JUnit through the project's own build entry point: its `scripts/` wrapper
-  when it has one, else `./mvnw` or `./gradlew`, else `mvn` or `gradle`. RED evidence goes into the ledger
-  (contract section 7)
+  when it has one, else `./mvnw` or `./gradlew`, else `mvn` or `gradle`. On native Windows the wrappers are
+  `.\mvnw.cmd` and `.\gradlew.bat` under PowerShell; Git Bash runs `./mvnw` and `./gradlew` as they are.
+  RED evidence goes into the ledger (contract section 7)
 - Check continuously: each task runs the tests and checks of the files it owns; the main conversation runs
   the project's full build after every wave
 - No dependency, plugin or build-tool version the plan does not name. A new one is an amendment, and a

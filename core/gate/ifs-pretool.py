@@ -30,7 +30,8 @@ them all):
                          cannot be read or checked); otherwise the subagent is not a registered reviewer and the check
                          prints nothing. Without "agent_id" (the main conversation) it
                          never decides.
-      guard-edit/-bash   run for Write|Edit|MultiEdit|NotebookEdit / Bash when the session's gate state file
+      guard-edit/-bash   run for Write|Edit|MultiEdit|NotebookEdit / Bash (guard-powershell for the PowerShell
+                         tool of Claude Code on Windows) when the session's gate state file
                          or its activation record (ifs_paths.gate_marker_file) exists, or cannot be checked
                          (ifs_paths.may_exist: EACCES on a directory above it counts as existing), or the
                          session id is not plain: an ungated session is never gated, and an activated one
@@ -40,12 +41,20 @@ them all):
     that module cannot load or raises, the selection falls back to the full one below: it fails closed.
       activate           runs for Skill when skills/<name>/gate_rules.json exists for the skill's name (or the
                          name is unusual); no other skill can start the gate.
-      install-ask-hook   runs for Bash when the payload contains "install.py" in any letter case, or holds text
-                         that is not ASCII (a volume that ignores case or skips format characters runs install.py
-                         for INSTALL.PY or inst<U+200C>all.py): it asks only for install.py --apply.
+      install-ask-hook   runs for Bash or PowerShell when its own cheap test, wants_check in
+                         core/deps/install_triggers.py (shared with the hook), says the payload could hold a
+                         command it asks about: "install.py" in any
+                         letter case (it asks for install.py --apply), a Windows installer (winget, msiexec,
+                         choco, cinst, the Install-Package, -Module, -Script and -PSResource cmdlets) or a
+                         download run as code (irm | iex), with the characters shells drop from a word removed,
+                         or text that is not ASCII (a volume that ignores case or skips format characters runs
+                         install.py for INSTALL.PY or inst<U+200C>all.py). That test module imports nothing and is
+                         loaded only on a shell call, after the "install.py" and non-ASCII tests; the hook
+                         itself (re, json, pathlib) is loaded only when the test says yes.
   - Otherwise the payload is parsed and the checks the old registrations would have started run: review-
-    isolation on every tool, plus activate (Skill), guard-edit (the four edit tools) or guard-bash and
-    install-ask (Bash). A payload that is not a JSON object runs review-isolation and guard-bash, whose own
+    isolation on every tool, plus activate (Skill), guard-edit (the four edit tools), guard-bash and
+    install-ask (Bash) or guard-powershell and install-ask (PowerShell). A payload that is not a JSON object
+    runs review-isolation and guard-bash, whose own
     failure paths deny a registered reviewer and a gated session.
 Each check runs in-process (review-isolation.py's main, spec-approval-gate.py's run_event, install-ask-hook.py's
 main) with the payload as standard input and its standard output captured; every selected check runs even
@@ -88,8 +97,8 @@ there, in a session that never started a gated skill, run inside every hook call
 .pth file runs inside the hook); the checks import only the standard library.
 
 Opt-in timing log. Off unless IFS_HOOK_TIMING_LOG (or EVAL_IFS_HOOK_TIMING_LOG, the form `claude plugin eval`
-passes to its sessions) names a log in the fixed directory ~/.local/state/implement-from-spec/hook-timing/
-(ifs_paths.timing_log_path: a bare <name>.tsv, or an absolute path in that directory; any other value is
+passes to its sessions) names a log in the fixed directory ~/.local/state/implement-from-spec/hook-timing/ (on Windows
+<LocalAppData>\\implement-from-spec\\hook-timing) (ifs_paths.timing_log_path: a bare <name>.tsv, or an absolute path in that directory; any other value is
 refused and nothing is written, so the variable, which a repository's settings env block can set, never makes
 a hook append to a file anywhere else). Then each call appends, in one write, one line per check that ran,
 <start, ISO 8601 UTC>\\t<check>\\t<tool or ->\\t<agent_id or ->\\t<duration ms>\\t<session_id or ->\\tifs-pretool,
@@ -97,10 +106,11 @@ the check named as its separate hook was (review-isolation, spec-approval-gate g
 duration covering loading and running it, then the dispatcher's own line, the same six fields without the
 seventh, with check "ifs-pretool" and the duration from its first statement to its decision (interpreter
 start-up is not included), so the eval timeline tool attributes each call and each check. The line is written
-by ifs_paths.write_timing: one O_APPEND write, the directory reached from HOME through directory descriptors
-with no symlink followed, and only to a private (0600) regular file of this user with one link and under 64 MiB,
-opened non-blocking (a FIFO cannot hang the hook); a log that cannot be written so is skipped silently and
-timing never changes a decision.
+by ifs_paths.write_timing, on both hosts under 64 MiB and only to a private regular file of this user: on POSIX one
+O_APPEND write, the directory reached from HOME through directory descriptors with no symlink followed, a 0600
+file with one link, opened non-blocking (a FIFO cannot hang the hook); on Windows through core/platform's
+handle-based open, which refuses any reparse point, and its private-state check of the held file. A failed append
+is counted, one line in <log name minus .tsv>.failures.tsv beside the log, and timing never changes a decision.
 
 Usage (what Claude Code does on a Write):
   echo '{"session_id":"s1","cwd":"/repo","tool_name":"Write","tool_input":{"file_path":"/repo/a.py"}}' \\
@@ -123,6 +133,11 @@ HOOK_FILE = os.path.realpath(__file__)
 GATE_DIR = os.path.dirname(HOOK_FILE)
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(GATE_DIR))
 EDIT_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
+# The shell tools and the gate event that guards each: Claude Code's Bash tool, and its PowerShell tool on Windows.
+SHELL_GUARDS = {"Bash": "guard-bash", "PowerShell": "guard-powershell"}
+# Claude Code names an MCP server's tool mcp__<server>__<tool>; the gate asks for one in a gated session before
+# approval (guard-mcp), since what it writes is the server's business. A prefix test, so other calls pay nothing.
+MCP_PREFIX = "mcp__"
 RANK = {"deny": 3, "defer": 2, "ask": 1, "allow": 0}
 # check key -> (the name its separate hook logged under, its file, the gate event or None)
 CHECKS = {
@@ -130,11 +145,17 @@ CHECKS = {
     "activate": ("spec-approval-gate activate", os.path.join(GATE_DIR, "spec-approval-gate.py"), "activate"),
     "guard-edit": ("spec-approval-gate guard-edit", os.path.join(GATE_DIR, "spec-approval-gate.py"), "guard-edit"),
     "guard-bash": ("spec-approval-gate guard-bash", os.path.join(GATE_DIR, "spec-approval-gate.py"), "guard-bash"),
+    "guard-powershell": ("spec-approval-gate guard-powershell", os.path.join(GATE_DIR, "spec-approval-gate.py"),
+                         "guard-powershell"),
+    "guard-mcp": ("spec-approval-gate guard-mcp", os.path.join(GATE_DIR, "spec-approval-gate.py"), "guard-mcp"),
     "install-ask": ("install-ask-hook", os.path.join(PLUGIN_ROOT, "core", "deps", "install-ask-hook.py"), None),
 }
-ORDER = ("isolation", "activate", "guard-edit", "guard-bash", "install-ask")
+# install-ask-hook.py's cheap pre-test (wants_check), in a module of its own that imports nothing, so an ungated
+# shell call does not pay for loading the hook (re, json, pathlib) to learn that it has nothing to ask.
+INSTALL_TRIGGERS = os.path.join(PLUGIN_ROOT, "core", "deps", "install_triggers.py")
+ORDER = ("isolation", "activate", "guard-edit", "guard-bash", "guard-powershell", "guard-mcp", "install-ask")
 MODULE_NAMES = {"review-isolation.py": "ifs_review_isolation", "spec-approval-gate.py": "ifs_spec_approval_gate",
-                "install-ask-hook.py": "ifs_install_ask_hook"}
+                "install-ask-hook.py": "ifs_install_ask_hook", "install_triggers.py": "ifs_install_triggers"}
 
 
 # ------------------------------------------------------------------------------------------- locations
@@ -259,11 +280,17 @@ def fast_plan(raw):
         steps.append("activate")
     if tool in EDIT_TOOLS and gate_may_decide(raw):
         steps.append("guard-edit")
-    if tool == "Bash" and gate_may_decide(raw):
-        steps.append("guard-bash")
-    if tool == "Bash" and ("install.py" in raw.lower() or not raw.isascii()):
+    if tool in SHELL_GUARDS and gate_may_decide(raw):
+        steps.append(SHELL_GUARDS[tool])
+    if tool.startswith(MCP_PREFIX) and gate_may_decide(raw):
+        steps.append("guard-mcp")
+    if tool in SHELL_GUARDS and ("install.py" in raw.lower() or not raw.isascii() or
+                                 load(INSTALL_TRIGGERS).wants_check(raw, tool=tool)):
         # Any letter case, and any text that is not ASCII: a volume that ignores case or skips format characters
         # runs install.py for INSTALL.PY or inst<U+200C>all.py, and the ask folds the command before it matches.
+        # Then the hook's own test (install_triggers.py), which also knows the Windows installers; a module that
+        # cannot load makes the selection fall back to the full one (plan), which runs the check. It is given the
+        # tool read above (top_string, the rule its own tool_name applies), so it does not scan for the key again.
         steps.append("install-ask")
     return steps
 
@@ -283,8 +310,10 @@ def full_plan(raw):
         steps.append("activate")
     elif tool in EDIT_TOOLS:
         steps.append("guard-edit")
-    elif tool == "Bash":
-        steps += ["guard-bash", "install-ask"]
+    elif tool in SHELL_GUARDS:
+        steps += [SHELL_GUARDS[tool], "install-ask"]
+    elif isinstance(tool, str) and tool.startswith(MCP_PREFIX):
+        steps.append("guard-mcp")
     return steps
 
 
@@ -329,7 +358,7 @@ def run_check(key, raw):
 
 def printable(text):
     """The text with control characters blanked; never raises (an exception whose str() raises is shown by its
-    type's name), so a denial's reason never stops the denial (PR 1 fix round 4, defect 3)."""
+    type's name), so a denial's reason never stops the denial."""
     try:
         text = str(text)
     except Exception:  # noqa: BLE001

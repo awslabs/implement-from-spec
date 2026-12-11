@@ -50,7 +50,9 @@ The contract's brief (section 7), plus:
   the class belongs to, the test style (JUnit 5, AssertJ, slice tests over `@SpringBootTest`)
 - the scoped test command, through the project's entry point, for example
   `./scripts/test.sh` when the project defines one, `./mvnw -q test -Dtest=<TestClass>` or
-  `./gradlew test --tests <TestClass>`
+  `./gradlew test --tests <TestClass>`. Under PowerShell on native Windows the wrappers are `.\mvnw.cmd` and
+  `.\gradlew.bat` (Git Bash runs `./mvnw` and `./gradlew`). The gate reads a batch wrapper's arguments only
+  when none holds a character cmd.exe interprets (`% ! ^ & | < > "`); a command with one asks
 - each test cites its item ID or `TC-xxx` literally in its Javadoc or `@DisplayName` (spec-trace matches
   the literal ID; a method name such as `tc003_rejects_empty` does not count)
 - "never weaken, skip or `@Disabled` a test to make it pass; never add a dependency, a plugin or a build
@@ -70,6 +72,9 @@ through its own entry point, for example:
     ./mvnw -q verify                 (Maven: compile, tests, and the static analysis bound to verify)
     ./gradlew check                  (Gradle: tests and the static analysis bound to check)
 
+Under PowerShell on native Windows: `.\mvnw.cmd -q verify` and `.\gradlew.bat check`; Git Bash runs the
+forms above.
+
 or the project's `scripts/` wrappers, or the CI job's exact command line. Static analysis is the one the
 project configures (Checkstyle, SpotBugs, PMD, Error Prone, Spotless check); none is added without an
 approved plan. A formatter that rewrites files runs here, never inside a wave, and only when the project
@@ -79,7 +84,8 @@ uses one. Red is fixed before the next wave.
 
 After contract section 8's per-item check:
 
-1. **Build.** The project's package command (`./mvnw -q package`, `./gradlew build`, or its script)
+1. **Build.** The project's package command (`./mvnw -q package`, `./gradlew build`, under
+   PowerShell `.\mvnw.cmd -q package`, `.\gradlew.bat build`, or its script)
    produces the artifact without warnings the project treats as errors. For a Lambda function, check the
    artifact the template or function configuration names (the shaded jar or zip, or the container image
    built locally), and that its handler class and method exist in it

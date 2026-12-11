@@ -20,6 +20,8 @@ state file to decide whether those checks can decide. The gate protects this fil
     plugin_state_root()        the isolation hook's state: $CLAUDE_PLUGIN_DATA, else
                                <$XDG_STATE_HOME, else ~/.local/state>/implement-from-spec
     isolation_state_file(sid)  <plugin_state_root()>/review-isolation/<session_key(sid)>.json
+    setup_state_dir()          setup's state (core/deps/depslib.py data_dir): <$XDG_STATE_HOME, else
+                               ~/.local/state>/implement-from-spec/setup
     active_dir()               the activation records: ~/.local/state/implement-from-spec/active, from HOME alone
     gate_marker_file(sid)      <active_dir()>/gate-<session_key(sid)>.json: this session started a gated skill,
                                and where its gate state was then
@@ -42,8 +44,14 @@ state file to decide whether those checks can decide. The gate protects this fil
                                check that runs only when a state file exists runs (fail closed)
     timing_log_path()          the opt-in hook timing log, or None: always a file in timing_dir()
     write_timing(path, text)   one append to that log, through directory descriptors (no symlink from HOME down)
+                               on POSIX and through core/platform on Windows; a failed append is counted in
+                               <log name minus .tsv>.failures.tsv beside it
     load_source(name, path)    a module compiled from its source, with no bytecode read or written (the
                                dispatcher loads its checks this way)
+    platform(concern=None)     the plugin's core/platform package (or one of its public modules, "locking",
+                               "secure_fs", ...), loaded from this plugin's tree under its own name core.platform,
+                               compiled from source like the checks, through core/platform/_loader.py (the loader
+                               every module of the plugin shares); loaded only by the calls that need it
     ondisk(path)               path with every existing component spelled as the file system holds it, where the
                                directory holding it finds it under another case or Unicode normalisation; unchanged
                                on a case-sensitive volume. PathUnknown when such a spelling cannot be read
@@ -55,6 +63,12 @@ state file to decide whether those checks can decide. The gate protects this fil
     within_root(path, root)    whether path is root or below it, a root not created yet compared folded below its
                                deepest existing directory where that directory folds (the gate's protected roots,
                                the isolation hook's allowed roots)
+
+On native Windows the same layout sits under the user's local application data directory, located from the
+known folder by core/platform/locations.py, never from an environment variable: xdg_state() is
+<LocalAppData> and home_state() <LocalAppData>\\implement-from-spec (CLAUDE_PLUGIN_DATA still comes first where
+it does on POSIX). The timing log is written there too, through core/platform's handle-based open and private-state
+policy rather than directory descriptors (write_timing, _append_platform); timing never changes a decision.
 
 No variable a repository can set moves any of these. A project's or a local settings env block cannot set HOME
 or the XDG_* family: "Project and local settings can't set variables that a checked-out repository shouldn't
@@ -82,6 +96,7 @@ Every function reads the environment when it is called.
 import os
 import sys
 
+WINDOWS = sys.platform == "win32"
 PLAIN_ID_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-")
 TIMING_ENV = ("IFS_HOOK_TIMING_LOG", "EVAL_IFS_HOOK_TIMING_LOG")
 
@@ -92,6 +107,8 @@ def session_key(session_id):
 
 
 def xdg_state():
+    if WINDOWS:
+        return os.path.dirname(platform("locations").state_root())
     return os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
 
 
@@ -116,8 +133,20 @@ def isolation_state_file(session_id):
 
 
 def home_state():
-    """~/.local/state/implement-from-spec from HOME alone (never XDG_STATE_HOME or CLAUDE_PLUGIN_DATA)."""
+    """~/.local/state/implement-from-spec from HOME alone (never XDG_STATE_HOME or CLAUDE_PLUGIN_DATA); on Windows
+    <LocalAppData>\\implement-from-spec (core/platform/locations.py home_state_root)."""
+    if WINDOWS:
+        return platform("locations").home_state_root()
     return os.path.join(os.path.expanduser("~"), ".local", "state", "implement-from-spec")
+
+
+def setup_state_dir():
+    """Setup's state, where core/deps/depslib.py data_dir puts it by default: <$XDG_STATE_HOME, else
+    ~/.local/state>/implement-from-spec/setup; on Windows <LocalAppData>\\implement-from-spec\\setup (the platform
+    layer's state root, as depslib takes it)."""
+    if WINDOWS:
+        return os.path.join(platform("locations").state_root(), "setup")
+    return os.path.join(xdg_state(), "implement-from-spec", "setup")
 
 
 def active_dir():
@@ -168,7 +197,7 @@ def may_exist(path):
     """Whether path exists or may exist: lstat succeeds, or fails with an error other than "no such file"
     (ENOENT) or "not a directory" (ENOTDIR). os.path.exists and os.path.lexists return False on any OSError, so a
     state file under a directory the hook may not search (EACCES) looked absent, and the dispatcher and the gate
-    took a gated session for an ungated one (PR 1 fix round 3). Every "no state, so the check cannot decide"
+    took a gated session for an ungated one. Every "no state, so the check cannot decide"
     test of the gate, the isolation hook and the dispatcher goes through this function."""
     try:
         os.lstat(path)
@@ -261,7 +290,11 @@ def timing_log_path():
 def _timing_dir_fd():
     """A descriptor of timing_dir(), reached from HOME one component at a time with O_NOFOLLOW (a symlink at any
     level below HOME stops it), every level owned by this user, the last one 0700. Creates missing levels
-    0700. Raises OSError."""
+    0700. Raises OSError (on Windows always: the walk needs directory descriptors, which Windows lacks; the log is
+    written there by _append_platform)."""
+    if WINDOWS:
+        raise OSError("the descriptor walk to the timing directory needs POSIX directory descriptors")
+    me = platform("ownership").current_user()
     dflags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_CLOEXEC", 0)
     fd = os.open(os.path.expanduser("~"), dflags)
     try:
@@ -274,7 +307,7 @@ def _timing_dir_fd():
             os.close(fd)
             fd = child
             st = os.fstat(fd)
-            if (st.st_mode & 0o170000) != 0o040000 or st.st_uid != os.getuid():
+            if (st.st_mode & 0o170000) != 0o040000 or st.st_uid != me:
                 raise OSError(f"{part} is not a directory of this user")
         if os.fstat(fd).st_mode & 0o077:
             os.fchmod(fd, 0o700)  # open to others: closed first, else not used
@@ -286,22 +319,60 @@ def _timing_dir_fd():
         raise
 
 
+TIMING_FAILURES_SUFFIX = ".failures.tsv"
+TIMING_FAILURES_MAX_BYTES = 1024 * 1024
+TIMING_BUSY_SECONDS = 0.02
+ERROR_SHARING_VIOLATION = 32
+
+
+def _valid_timing_name(name):
+    return not name.startswith(".") and name.endswith(".tsv") and all(ch in PLAIN_ID_CHARS for ch in name)
+
+
 def write_timing(log_path, text):
-    """Append text to timing_dir()/<basename of log_path> in one write. The directory is reached through
-    descriptors (_timing_dir_fd), the file opened relative to it with O_NOFOLLOW (no symlink), O_NONBLOCK (a
-    FIFO without a reader fails at once instead of hanging the hook) and O_APPEND, then checked on the open
-    descriptor: a regular file of this user, one link (a hard link to a file elsewhere is refused), mode 0600
-    (a file left open to others is refused, not written) and no larger than TIMING_MAX_BYTES once the text is
-    appended. Raises OSError; the callers ignore it, since timing never changes a decision.
+    """Append text to timing_dir()/<basename of log_path> in one write, refused when the log would then be larger
+    than TIMING_MAX_BYTES. POSIX: _append_descriptors; Windows: _append_platform. Raises OSError; the callers ignore
+    it, since timing never changes a decision. A failed append is not lost without trace: before the error is
+    raised, one line (UTC time, exception class, message) is appended to <log name minus .tsv>.failures.tsv in the
+    same directory, by the same writer, capped at TIMING_FAILURES_MAX_BYTES, so the number of records dropped is
+    the line count of that file. That second append is attempted once and its own failure ignored: when the
+    directory itself is refused (a link, someone else's, open to others) neither file is written, and the failure
+    leaves no trace there."""
+    name = os.path.basename(log_path)
+    if name != log_path.rpartition(os.sep)[2] or not _valid_timing_name(name):
+        raise OSError("not a timing log name")
+    append = _append_platform if WINDOWS else _append_descriptors
+    try:
+        append(name, text.encode("utf-8", "replace"), TIMING_MAX_BYTES)
+    except OSError as exc:
+        _record_timing_failure(append, name, exc)
+        raise
+
+
+def _record_timing_failure(append, name, exc):
+    """One line for the failed append of the log `name` in its .failures.tsv file; never raises."""
+    try:
+        import time
+        stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        reason = " ".join(str(exc).split())[:200] or "-"
+        line = f"{stamp}\t{type(exc).__name__}\t{reason}\n"
+        append(name[:-len(".tsv")] + TIMING_FAILURES_SUFFIX, line.encode("utf-8", "replace"),
+               TIMING_FAILURES_MAX_BYTES)
+    except Exception:  # noqa: BLE001 - the failure record is best effort as the log is
+        pass
+
+
+def _append_descriptors(name, data, cap):
+    """The POSIX append. The directory is reached through descriptors (_timing_dir_fd), the file opened relative to
+    it with O_NOFOLLOW (no symlink), O_NONBLOCK (a FIFO without a reader fails at once instead of hanging the hook)
+    and O_APPEND, then checked on the open descriptor: a regular file of this user, one link (a hard link to a
+    file elsewhere is refused), mode 0600 (a file left open to others is refused, not written) and no larger than
+    `cap` once the data is appended.
 
     The cap is soft under concurrency: hooks of one session run in parallel, and each checks the size it sees
     before its own write, so writers that check at the same moment can each append one record past the cap (at
     most one record per concurrently running hook process). Serialising them (flock) would make a hook wait on
     a lock any process of this user can hold; a bounded overshoot of a debugging log is the smaller cost."""
-    name = os.path.basename(log_path)
-    if name != log_path.rpartition(os.sep)[2] or name.startswith(".") or not name.endswith(".tsv") or \
-            not all(ch in PLAIN_ID_CHARS for ch in name):
-        raise OSError("not a timing log name")
     dfd = _timing_dir_fd()
     try:
         base = os.O_WRONLY | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0)
@@ -313,21 +384,65 @@ def write_timing(log_path, text):
     finally:
         os.close(dfd)
     try:
-        data = text.encode("utf-8", "replace")
         st = os.fstat(fd)
-        if (st.st_mode & 0o170000) != 0o100000 or st.st_uid != os.getuid() or st.st_nlink != 1 or \
+        if (st.st_mode & 0o170000) != 0o100000 or st.st_uid != platform("ownership").current_user() or \
+                st.st_nlink != 1 or \
                 (st.st_mode & 0o777) != 0o600:
             raise OSError("the timing log is not a private regular file of this user with one link")
-        if st.st_size + len(data) > TIMING_MAX_BYTES:
+        if st.st_size + len(data) > cap:
             raise OSError("the timing log would grow past its cap")
         os.write(fd, data)
     finally:
         os.close(fd)
 
 
-def load_source(name, path):
-    """The module at path, compiled from its source: no bytecode is read or written, so no .pyc file anywhere
-    can stand in for the plugin's code. It is registered in sys.modules under name while and after it runs."""
+def _append_platform(name, data, cap):
+    """The Windows append, through core/platform, since Windows has no directory descriptors or O_NOFOLLOW.
+    timing_dir() is made or checked private (secure_fs.make_private_dir: no reparse point from the drive root down,
+    owner-only protected DACL); the log is created there with the private descriptor (safe_open.open_below "xb"),
+    or an existing one opened without following a reparse point (open_below "r+b") and then checked against the
+    private policy (secure_fs.verify_private: this user's, owner-only DACL, one link). open_below shares the file
+    for reading only, so while it is held no other process can open it for writing or delete or rename it: the
+    object verify_private checks is the one held (a file just created is not checked again: its handle holds
+    delete access, which the check's open would conflict with, and it was made private), and the size seen before
+    the write is the size the write extends, so the cap is exact here. A second hook that meets the held file
+    (ERROR_SHARING_VIOLATION) tries again for at most TIMING_BUSY_SECONDS, then fails (and is counted, write_timing).
+
+    Host-neutral code: on POSIX the same calls select the POSIX layer, which the tests use to exercise this path
+    on any host; POSIX hosts still write through _append_descriptors, whose O_APPEND this path does not have."""
+    secure_fs, safe_open = platform("secure_fs"), platform("safe_open")
+    directory = secure_fs.make_private_dir(timing_dir())
+    deadline = None
+    while True:
+        try:
+            try:
+                fh, created = safe_open.open_below(directory, name, "xb"), True
+            except FileExistsError:
+                fh, created = safe_open.open_below(directory, name, "r+b"), False
+            break
+        except OSError as exc:
+            if getattr(exc, "winerror", None) != ERROR_SHARING_VIOLATION:
+                raise
+            import time
+            deadline = deadline or time.monotonic() + TIMING_BUSY_SECONDS
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(0.002)
+    with fh:
+        if not created:
+            secure_fs.verify_private(os.path.join(directory, name))
+        if fh.seek(0, os.SEEK_END) + len(data) > cap:
+            raise OSError("the timing log would grow past its cap")
+        fh.write(data)
+
+
+_MACHINERY = []
+
+
+def _machinery():
+    """(bootstrap, a SourceFileLoader subclass that compiles from source and never reads or writes bytecode)."""
+    if _MACHINERY:
+        return _MACHINERY[0]
     try:
         import _frozen_importlib as bootstrap
         import _frozen_importlib_external as external
@@ -339,6 +454,14 @@ def load_source(name, path):
         def get_code(self, fullname):
             return self.source_to_code(self.get_data(self.path), self.path)
 
+    _MACHINERY.append((bootstrap, SourceOnly))
+    return _MACHINERY[0]
+
+
+def load_source(name, path):
+    """The module at path, compiled from its source: no bytecode is read or written, so no .pyc file anywhere
+    can stand in for the plugin's code. It is registered in sys.modules under name while and after it runs."""
+    bootstrap, SourceOnly = _machinery()
     spec = bootstrap.spec_from_loader(name, SourceOnly(name, path))
     mod = bootstrap.module_from_spec(spec)
     sys.modules[name] = mod
@@ -349,30 +472,83 @@ def load_source(name, path):
         raise
     return mod
 
+
+def _platform_loader(platform_dir):
+    """core/platform/_loader.py, the plugin's one loader of the core.platform package, read from platform_dir,
+    compiled from its source (no bytecode read or written) and registered as ifs_platform_loader, once per process.
+    Identical in every module that loads the platform layer. A loader that cannot be read raises ImportError, as does
+    every failure of its load() (PlatformLoadError), and the callers fail closed on it."""
+    path = os.path.realpath(os.path.join(platform_dir, "_loader.py"))
+    loader = sys.modules.get("ifs_platform_loader")
+    if loader is not None and getattr(loader, "__file__", None) == path:
+        return loader
+    try:
+        import _frozen_importlib as bootstrap
+        import _frozen_importlib_external as external
+    except ImportError:
+        import importlib._bootstrap as bootstrap
+        import importlib._bootstrap_external as external
+
+    class SourceOnly(external.SourceFileLoader):
+        def get_code(self, fullname):
+            return self.source_to_code(self.get_data(self.path), self.path)
+
+    spec = bootstrap.spec_from_loader("ifs_platform_loader", SourceOnly("ifs_platform_loader", path))
+    loader = bootstrap.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(loader)
+    except (OSError, SyntaxError) as exc:
+        raise ImportError(f"cannot load {path}: {exc}") from exc
+    sys.modules["ifs_platform_loader"] = loader
+    return loader
+
+
+def platform(concern=None):
+    """The core/platform package of the plugin this file belongs to (<plugin-root>/core/platform), or its public
+    module `concern`, through core/platform/_loader.py, the loader every module of the plugin uses: loaded once per
+    process under the name core.platform, every module compiled from source, so the gate, the isolation hook, the
+    dispatcher and setup's ask hook share one copy in-process. A core.platform loaded from another directory is
+    refused. Raises ImportError (PlatformLoadError) when it cannot load; the callers fail closed."""
+    return _platform_loader(os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))),
+                                     "platform")).load(concern)
+
+
 # ------------------------------------------------------------------------------------- spelling on disk
 # A directory on a case-insensitive volume (APFS and HFS+ as macOS formats them by default) finds an entry under any
 # case of its name, and APFS finds one under either Unicode normalisation too. The gate and the isolation hook compare
 # paths as strings, so they spell every path they compare the way the file system holds it first (ondisk). Whether a
 # directory folds is asked of the file system, per directory, by looking an entry up under another spelling and
 # comparing (st_dev, st_ino) (lookup_folds); the platform decides nothing, so on a case-sensitive volume every path
-# keeps its spelling. Where a directory folds, the spelling comes from the kernel (fcntl F_GETPATH on macOS, which also
+# keeps its spelling. Where a directory folds, the spelling comes from the kernel (F_GETPATH on macOS, which also
 # names a firmlinked directory, /System/Volumes/Data/<path>, by its <path>) or from the directory's
-# entries. The caches are per process: in the dispatcher's process the gate and the isolation hook share them.
+# entries (and on Windows, where directories cannot be opened as descriptors, from the entries alone; realpath there
+# already spells existing components as NTFS holds them). The caches are per process: in the dispatcher's process the
+# gate and the isolation hook share them. They keep only what a later write of the same process cannot make wrong in a
+# way that matters: the hooks create directories as they run (the gate its state directory, the isolation hook its
+# registrations), and a test process runs many evaluations, so a component found missing is looked up again on every
+# call, a path is remembered only once all of it exists, and a directory listing is reused only while the directory's
+# modification time is unchanged and holds the name asked for (a name it lacks is read from a new listing before
+# PathUnknown is raised). Windows, where every component is spelled from its parent's listing, met the stale listing
+# first: a directory the gate had just created was "listed" by a listing taken before it existed, and every call
+# that named a path below it was denied.
 
-_ONDISK = {}     # path -> its spelling on disk, for this process
+_ONDISK = {}     # path -> its spelling on disk, for this process; only paths whose every component exists
 _FOLDS = {}      # (directory, "case" or "form") -> whether the directory finds an entry under that other spelling
-_ENTRIES = {}    # directory -> its entries, read once per process
+_ENTRIES = {}    # directory -> (its st_mtime_ns when listed, its entries or None)
 _KERNEL = {}     # directory -> the path the kernel gives it (F_GETPATH), or None
-_LSTAT = {}      # path -> its lstat, or None when it cannot be looked up: the roots share long prefixes
+_LSTAT = {}      # path -> its lstat, for a path that exists: the roots share long prefixes
 
 
 def _lstat(path):
-    if path not in _LSTAT:
+    """os.lstat(path), or None when it cannot be looked up. Only a successful lstat is kept: a missing component may
+    be created later in the same process."""
+    st = _LSTAT.get(path)
+    if st is None:
         try:
-            _LSTAT[path] = os.lstat(path)
+            st = _LSTAT[path] = os.lstat(path)
         except OSError:
-            _LSTAT[path] = None
-    return _LSTAT[path]
+            return None
+    return st
 
 
 class PathUnknown(Exception):
@@ -442,20 +618,69 @@ def lookup_folds(directory, name=None, st=None, kind="case"):
     return answer
 
 
-def _entries(directory):
-    """The directory's entries (listed once per process), or None when it cannot be listed."""
-    if directory not in _ENTRIES:
-        try:
-            _ENTRIES[directory] = os.listdir(directory)
-        except OSError:
-            _ENTRIES[directory] = None
-    return _ENTRIES[directory]
+def _entries(directory, fresh=False):
+    """The directory's entries, or None when it cannot be listed. A listing is reused while the directory's
+    modification time is the one it had when it was listed (the time is read before the listing, so a change made
+    in between makes the next call list again); fresh lists it again in any case. A modification time can repeat
+    within the file system's clock tick (NTFS takes it from a system clock that advances in steps of milliseconds),
+    so a listing that lacks a name is never trusted on its own: _entry lists again before it concludes anything."""
+    try:
+        stamp = os.lstat(directory).st_mtime_ns
+    except OSError:
+        stamp = None
+    cached = _ENTRIES.get(directory)
+    if not fresh and stamp is not None and cached is not None and cached[0] == stamp:
+        return cached[1]
+    try:
+        listing = os.listdir(directory)
+    except OSError:
+        listing = None
+    _ENTRIES[directory] = (stamp, listing)
+    return listing
+
+
+class _Stale(Exception):
+    """A component the kept lstat (_LSTAT) holds as existing that the file system no longer has as that file."""
+
+    def __init__(self, path):
+        super().__init__(path)
+        self.path = path
+
+
+def _check_current(path, st):
+    """Raise _Stale when path is no longer the file whose kept lstat is st: removed, or replaced by another file. The
+    kept lstat outlives the file (a test's temporary directory removed after an earlier evaluation in the same
+    process lstat'ed it), so before a component is refused as unspellable it is looked up again."""
+    try:
+        now = os.lstat(path)
+    except OSError:
+        raise _Stale(path) from None
+    if (now.st_dev, now.st_ino) != (st.st_dev, st.st_ino):
+        raise _Stale(path)
+
+
+def _forget(path):
+    """Drop what the caches keep for path and every path below it."""
+    below = path.rstrip(os.sep) + os.sep
+    for cache in (_ONDISK, _LSTAT, _ENTRIES, _KERNEL):
+        for key in [k for k in cache if k == path or k.startswith(below)]:
+            del cache[key]
+    for key in [k for k in _FOLDS if k[0] == path or k[0].startswith(below)]:
+        del _FOLDS[key]
 
 
 def _entry(directory, name, st):
-    """The name under which `directory` holds the file whose lstat is st (found by looking up `name`)."""
+    """The name under which `directory` holds the file whose lstat is st (found by looking up `name`). A name the
+    kept listing holds is returned as it is; any other answer, a respelling or PathUnknown, comes from a listing
+    taken now, since the entry may be newer than the kept listing (created or renamed by this process or another).
+    Raises _Stale instead of PathUnknown when the entry is no longer that file (st was kept from before it was
+    removed): ondisk then walks the path again from fresh lookups."""
     entries = _entries(directory)
+    if entries is not None and name in entries:
+        return name
+    entries = _entries(directory, fresh=True)
     if entries is None:
+        _check_current(os.path.join(directory, name), st)
         raise PathUnknown(f"{os.path.join(directory, name)} exists under another spelling, and {directory} cannot "
                           "be listed to read its own")
     if name in entries:
@@ -470,33 +695,44 @@ def _entry(directory, name, st):
     for candidate in [e for e in entries if key(e) == wanted] + entries:
         if _same_file(st, os.path.join(directory, candidate)):
             return candidate
+    _check_current(os.path.join(directory, name), st)
     raise PathUnknown(f"{os.path.join(directory, name)} exists, but {directory} lists no entry for it")
 
 
 def _kernel_path(directory, st):
-    """The path the kernel gives the directory whose lstat is st (macOS fcntl F_GETPATH), when it names that same
-    directory; else None (another system, a directory that cannot be opened)."""
+    """The path the kernel gives the directory whose lstat is st (core/platform safe_open.kernel_path: F_GETPATH on
+    macOS, /proc/self/fd on Linux), when it names that same directory; else None (a directory that cannot be opened
+    as a descriptor, Windows among them, or a kernel that cannot say)."""
     if directory in _KERNEL:
         return _KERNEL[directory]
-    import fcntl  # here, not at the top: the dispatcher's fast path loads this module and nothing else
     found = None
-    if hasattr(fcntl, "F_GETPATH"):
+    try:
+        fd = os.open(directory, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_CLOEXEC", 0))
+    except OSError:
+        fd = -1
+    if fd >= 0:
         try:
-            fd = os.open(directory, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_CLOEXEC", 0))
-        except OSError:
-            fd = -1
-        if fd >= 0:
-            try:
-                raw = fcntl.fcntl(fd, fcntl.F_GETPATH, bytes(1024))  # MAXPATHLEN
-                path = os.fsdecode(raw.split(b"\0", 1)[0])
-                if os.path.isabs(path) and _same_file(st, path):
-                    found = path
-            except (OSError, ValueError):
-                pass
-            finally:
-                os.close(fd)
+            # Loaded here, not at the top: the dispatcher's fast path loads this module and nothing else.
+            path = platform("safe_open").kernel_path(fd)
+            if path and os.path.isabs(path) and _same_file(st, path):
+                found = path
+        except (OSError, ValueError):
+            pass
+        finally:
+            os.close(fd)
     _KERNEL[directory] = found
     return found
+
+
+def _root_parts(path):
+    """(root, components) of an absolute path: ("/", [...]) on POSIX, ("C:\\", [...]) on Windows, the drive letter
+    in upper case (Windows finds a drive under either case, and realpath spells it upper)."""
+    drive, rest = os.path.splitdrive(path)
+    if os.altsep:
+        rest = rest.replace(os.altsep, os.sep)
+    if len(drive) == 2 and drive[1] == ":":
+        drive = drive.upper()
+    return drive + os.sep, [p for p in rest.split(os.sep) if p]
 
 
 def ondisk(path):
@@ -507,13 +743,35 @@ def ondisk(path):
     that does not fold (so on a case-sensitive volume the path is returned unchanged), and a component this user
     cannot look up (EACCES on a directory above it), through which no process of this user reaches a file either.
     Raises PathUnknown when a component exists under another spelling and its own cannot be read: the guards then
-    deny (fail closed)."""
+    deny (fail closed).
+
+    A component whose kept lstat turns out stale (removed or replaced since this process looked it up: the second
+    Windows run, 2026-12-09, TestQuotedPathEntry, where an earlier test's temporary
+    directory was still "found" from the cache and refused because its parent no longer listed it) has every cache
+    below it dropped and the path walked once more from fresh lookups; a component that goes stale again within that
+    walk (removed while it is spelled) is refused."""
+    try:
+        return _ondisk(path)
+    except _Stale as stale:
+        _forget(stale.path)
+    try:
+        return _ondisk(path)
+    except _Stale as stale:
+        raise PathUnknown(f"{stale.path} was removed or replaced while its spelling was read") from None
+
+
+def _ondisk(path):
+    """ondisk's walk, raising _Stale for a component whose kept lstat no longer holds."""
     known = _ONDISK.get(path)
     if known is not None:
         return known
-    parts = [p for p in path.split(os.sep) if p]
+    root, parts = _root_parts(path)
+    if WINDOWS:
+        # One spelling of the drive and the separators whatever the volume does below it: c:/x and C:\x are one
+        # path (a review brief spells paths with "/" for Git Bash, the gate's roots come from realpath).
+        path = os.path.join(root, *parts)
     walked = []  # (directory, name, lstat, folds) of each component that exists
-    directory = os.sep
+    directory = root
     for part in parts:
         here = os.path.join(directory, part)
         st = _lstat(here)
@@ -526,16 +784,17 @@ def ondisk(path):
     if any(folds for _d, _p, _s, folds in walked):
         rest = parts[len(walked):]
         leaf = None if (walked[-1][2].st_mode & 0o170000) == 0o040000 else walked.pop()  # a file or a symlink
-        base = os.path.join(os.sep, *(part for _d, part, _s, _f in walked))
+        base = os.path.join(root, *(part for _d, part, _s, _f in walked))
         if any(folds for _d, _p, _s, folds in walked):
             # The directories: the kernel's path for the deepest one, else each folding one from its parent's entries.
-            base = _kernel_path(base, walked[-1][2]) or os.path.join(os.sep, *(
+            base = _kernel_path(base, walked[-1][2]) or os.path.join(root, *(
                 _entry(parent, part, st) if folds else part for parent, part, st, folds in walked))
         if leaf:
             parent, part, st, folds = leaf
             rest = [_entry(parent, part, st) if folds else part] + rest
         result = os.path.join(base, *rest)
-    _ONDISK[path] = result
+    if len(walked) == len(parts):  # a path with a missing component may be created, in any spelling, later
+        _ONDISK[path] = result
     return result
 
 

@@ -78,12 +78,12 @@ need a lock file, IAC-DEP-01, but are not looked up in it), the providers and mo
 remote module holds, test files run from a test directory other than `tests`, mock_provider blocks.
 
 Every file is hostile input, read through the caller's source (a working tree's candidate files or a revision's
-tree; a link that leaves the repository is never followed), each at most MAX_FILE_BYTES; one side reads at most
-MAX_FILES files and MAX_TOTAL_BYTES in all and stops at the audit's deadline (Budget); one file holds at most
-MAX_TOKENS tokens, MAX_BLOCKS blocks and MAX_DEPTH levels of nesting. No value read reaches a report without
-passing its grammar: a module source is printed with its user information and every query value but ref, depth and
-archive withheld (a source can carry a token or an ssh key), and anything else that does not pass is replaced by
-its digest.
+tree; a link that leaves the repository is never followed, a file with a second name, a hard link, never read),
+each at most MAX_FILE_BYTES; one side reads at most MAX_FILES files and MAX_TOTAL_BYTES in all and stops at the
+audit's deadline (Budget); one file holds at most MAX_TOKENS tokens, MAX_BLOCKS blocks and MAX_DEPTH levels of
+nesting. No value read reaches a report without passing its grammar: a module source is printed with its user
+information and every query value but ref, depth and archive withheld (a source can carry a token or an ssh key),
+and anything else that does not pass is replaced by its digest.
 
 It must stay importable by python3 3.9, the plugin's stated minimum: no syntax newer than 3.9 at module level.
 

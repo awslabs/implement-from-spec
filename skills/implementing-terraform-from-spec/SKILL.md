@@ -1,22 +1,24 @@
 ---
 name: implementing-terraform-from-spec
 description: >-
-  Use whenever the user asks to implement, provision, build or add Terraform infrastructure from a spec,
-  names SPEC IDs, a spec file or an item of ai-planning/queue.md for a Terraform repository, asks to
-  change or rename an existing module or resource, to run or judge a terraform plan, or to apply, even
-  casually ("provision the uploads bucket", "do queue.md") or with "skip the plan"; also for
-  implement-from-spec in a repository with no specification yet (the first run derives one). Implements
-  Terraform infrastructure (modules, environment wiring, variables, outputs, IAM policies) from the spec,
-  project invariants and provider docs: writes a code-free ai-planning/ plan, waits for "approve"
-  (hook-enforced), writes HCL in the project's patterns in waves, runs fmt, validate and a targeted plan
-  that must show zero destroys, and reviews with Claude and, when enabled, an external GPT reviewer. Never
-  applies; an apply request gets the operator's command and checks. Not for CloudFormation or CDK
-  projects.
+  Use whenever the user asks for Terraform work from a spec: to implement, provision, build or add
+  infrastructure, names SPEC IDs, a spec file or an item of ai-planning/queue.md, asks to change or
+  rename an existing module or resource, to run or judge a terraform plan, or to apply, even casually
+  ("provision the uploads bucket", "do queue.md") or with "skip the plan"; also for implement-from-spec
+  in a repository with no specification yet (the first run derives one). Implements Terraform modules,
+  variables, outputs and IAM policies from the spec, project invariants and provider docs:
+  writes a code-free ai-planning/ plan, waits for "approve" (hook-enforced), writes HCL in the project's
+  patterns, runs fmt, validate and a targeted plan that must show zero destroys, and reviews with Claude
+  and, when enabled, an external GPT reviewer. Never applies; an apply request gets the operator's
+  command and checks. A request for CloudFormation or CDK goes to implementing-cloudformation-from-spec
+  or implementing-cdk-from-spec.
 when_to_use: >-
-  Also start it first when the user waives the plan ("skip the plan", "no need for a plan", "it's
-  tiny", "just write the HCL"), continues or resumes an ai-planning/*.plan approved earlier, or asks to add a module, resource, variable or provider to a
-  Terraform repository with specification/ or ai-planning/. The skill still plans and asks for a fresh
-  approve: nothing is written without a plan approved in this session.
+  Start it before reading the repository, even one that may pin CloudFormation or CDK: the skill
+  finds the conflict, names the matching skill and asks. Also when the user waives the plan ("skip the
+  plan", "no need for a plan", "it's tiny", "just write the HCL"), resumes an approved
+  ai-planning/*.plan, or asks to add a module, resource or provider to a repository with specification/
+  or ai-planning/. The skill still plans and asks for a fresh approve: nothing is written without a
+  plan approved in this session.
 argument-hint: "<repo> <SPEC ids | specification file | ai-planning/feature.md>"
 compatibility: Claude Code 2.1.271 or later (2.1.295 recommended) with the implement-from-spec plugin (its hooks register the approval gate). python3 3.9 or later, git and terraform on PATH; checkov for the review's security scan; tflint optional. The dependency checks read declarations and lock files as data, with no Terraform command or network. The AWS CLI only for the external reviewer in aws-profile mode. The aws-documentation MCP server; the terraform MCP server, else the Terraform Registry docs online.
 ---
@@ -67,40 +69,47 @@ module patterns that passes a targeted plan with zero destroys.
   (`${CLAUDE_PLUGIN_ROOT}/skills/reviewing-terraform-changes/references/standalone-review.md` section 2,
   check 3) is the reference; this skill applies it as follows:
   - Before the run's first Terraform command other than `fmt`, list what git tracks, in any ASCII letter
-    case (macOS and Windows file systems ignore it, so `.TERRAFORM` is `.terraform` to Terraform):
-    `git -C <repo> ls-files -- ':(icase,glob)**/.terraform/**' ':(icase,glob)**/terraform.d/**'`. A
-    `.terraform/` git ignores is the user's own `init`'s and is not listed. That listing cannot see a
-    `.terraform` that is itself a symlink (to a committed `tools/cache`, say, whose `providers/` then
-    holds no excluded name), so two more listings, with their error output shown, count as listed too:
-    every tracked symlink or submodule anywhere in the repository, and every `.terraform` that is a
-    symlink, tracked or not:
-
-        git -C <repo> ls-files -s | awk '$1 == "120000" || $1 == "160000"'
-        find <repo> -path <repo>/.git -prune -o -iname .terraform -type l -print
-  - Make the run's own directory for Terraform files once: `mktemp -d "${TMPDIR:-/tmp}/<slug>-tf.XXXXXX"`
-    alone, then its printed path, `<tfwork>`, written out literally in every later command (K22 cannot
-    resolve a shell variable set in another call and denies a target it cannot resolve). Its
-    `<tfwork>/cli.tfrc` is a CLI configuration of the skill's own, in the review's two forms: a
-    `filesystem_mirror` at the absolute `realpath` of a mirror outside the repository, or, only after the
+    case (macOS and Windows file systems ignore it, so `.TERRAFORM` is `.terraform` to Terraform), with
+    `python3 -I "${CLAUDE_PLUGIN_ROOT}/core/scripts/tf-scratch.py" check-repo --repo <repo>`: `tracked`
+    lists what git tracks under `.terraform/` or `terraform.d/`. A `.terraform/` git ignores is the user's
+    own `init`'s and is not listed. That listing cannot see a `.terraform` that is itself a symlink (to a
+    committed `tools/cache`, say, whose `providers/` then holds no excluded name), so two more listings in
+    the same output count as listed too: every tracked symlink or submodule anywhere in the repository
+    (`links`), and every `.terraform` that is a symlink, tracked or not (`terraform_symlinks`); `errors`
+    holds what could not be listed. `in_place` is true only when all three are empty and nothing failed
+  - Make the run's own directory for Terraform files once:
+    `python3 -I "${CLAUDE_PLUGIN_ROOT}/core/scripts/tf-scratch.py" new --slug <slug>-tf` alone, then its
+    printed `dir`, `<tfwork>`, written out literally in every later command (K22 cannot resolve a shell
+    variable set in another call and denies a target it cannot resolve). Its `<tfwork>/cli.tfrc` is a CLI
+    configuration of the skill's own, in the review's two forms, written by the script's `cli-config`: a
+    `filesystem_mirror` at the absolute resolved path of a mirror outside the repository, or, only after the
     user's yes to a question naming every provider `terraform providers` lists with its host,
     `direct {}`. Downloading providers is always the user's step after that yes
-  - Nothing listed by any of the three: `init -backend=false`, `validate`, the targeted plan and `terraform test` run in the
-    project, each under `env -i PATH="<terraform's directory>:/usr/bin:/bin" HOME="$HOME"
-    TMPDIR="${TMPDIR:-/tmp}" CHECKPOINT_DISABLE=1 TF_CLI_CONFIG_FILE=<tfwork>/cli.tfrc` plus
-    `AWS_PROFILE=<the profile>` for `plan` and `test` and, after a yes to a download, the proxy variables,
+  - `in_place` true, on macOS and Linux: `init -backend=false`, `validate`, the targeted plan and `terraform test` run in the
+    project, each written after the environment prefix that
+    `python3 -I "${CLAUDE_PLUGIN_ROOT}/core/scripts/tf-scratch.py" env-prefix --tfwork <tfwork> --repo <repo>`
+    prints, written out literally (with `--aws-profile <the profile>` for `plan` and `test` and, after a yes to
+    a download, `--proxies`): only `PATH` (terraform's directory, `/usr/bin`, `/bin`), `HOME`, `TMPDIR`,
+    `CHECKPOINT_DISABLE=1` and `TF_CLI_CONFIG_FILE=<tfwork>/cli.tfrc`, nothing inherited,
     so no inherited `TF_*` variable (`dev_overrides`, `TF_CLI_ARGS*`, `TF_DATA_DIR`,
     `TF_PLUGIN_CACHE_DIR`, `TF_REATTACH_PROVIDERS`) applies. `init` takes `-lockfile=readonly` when the
     root has a `.terraform.lock.hcl`, unless the plan names the lock update, which stays the user's step
-    (step 6, *Providers and modules*)
-  - Anything listed, or any error: for the whole run nothing but `fmt` runs in the project, every
+    (step 6, *Providers and modules*). On Windows `env-prefix` refuses (no single command there clears a
+    child's environment in a form K22 can analyse): the run goes on as when something is listed
+  - Anything listed, or any error, or Windows: for the whole run nothing but `fmt` runs in the project, every
     `validate` runs in the review's scratch copy exactly as check 3 says (the files git tracks, copied one
     by one; a tracked symlink or submodule there makes it not run; the same environment; providers only
     from a mirror outside the repository or, after the user's yes, the origin registries, otherwise
-    recorded as not run), the targeted plan and `terraform test` are the operator's step after the
+    recorded as not run; the script's `copy`, `cli-config` and `terraform` steps, with `<tfwork>` as the
+    copy's directory), the targeted plan and `terraform test` are the operator's step after the
     listed entries are gone, and the plan names each tracked `.terraform` or `terraform.d` directory, and
     each `.terraform` symlink, as an IAC-SEC-81 finding (the review reports it with the audit's
     IAC-DEP-10)
   - TFLint never runs in place (`references/terraform-practices.md` section 4)
+  - On Windows, as on macOS and Linux, each of these steps is one call to `tf-scratch.py`; never compose
+    a shell pipeline for them
+  - A non-empty `warnings` list in a step's JSON (a process of git, Terraform or TFLint that Windows could
+    not end or check): show each entry to the user as printed; it does not change `ok` or the exit status
 - A user who waives the plan ("skip it", "it's tiny", "just write the HCL") still gets one, sized to the
   change: say in one sentence that nothing outside `ai-planning/` is written before a plan is approved in
   this session (contract section 5), then run the workflow from step 1. A plan approved in an earlier
@@ -208,13 +217,15 @@ Then contract section 2, and for Terraform:
    each argument or IAM action taken without a read page as unverified, with the routes tried. Never run
    `terraform init`, `get` or `providers lock` in the project before approval: they write `.terraform/` and `.terraform.lock.hcl` into the root, and K22
    denies it. When the local schema is needed (`terraform providers schema -json`), copy the root's
-   `versions.tf` into a throwaway root in a private directory: `mktemp -d "${TMPDIR:-/tmp}/<slug>-schema.XXXXXX"`
-   alone (Linux often leaves `TMPDIR` unset), then its printed path written out literally, since K22
-   denies a target it cannot resolve. There, under the standing rule's `env -i` environment and a
-   `<tfwork>/cli.tfrc` of the skill's own, list the providers with `terraform providers`, ask before any
-   download naming each one with its host, and on yes run `init -backend=false` and the schema command;
-   the explicit configuration also keeps the project's `terraform.d/plugins` unread, which Terraform
-   otherwise reads from the shell's working directory even with `-chdir`
+   `versions.tf` into a throwaway root in a private directory: `tf-scratch.py new --slug <slug>-schema` (the standing rule's script)
+   alone, then its printed `dir`, `<schema>`, written out literally, since K22 denies a target it cannot
+   resolve, and `tf-scratch.py copy --repo <repo> --tfwork <schema> --working-tree --only <root>/versions.tf --root <root>`.
+   There, under the standing rule's environment built from nothing and a `<schema>/cli.tfrc` of the
+   skill's own (`cli-config`), list the providers with `tf-scratch.py terraform --tfwork <schema> --root <root> --repo <repo> providers`,
+   ask before any download naming each one with its host, and on yes run its `init` and `schema` actions
+   (`init -backend=false`, `providers schema -json`, `--out <schema>/schema.json`); the explicit configuration also keeps the project's
+   `terraform.d/plugins` unread, which Terraform otherwise reads from the shell's working directory even
+   with `-chdir`
 6. Open questions about live account state become *pre-apply manual checks* in the plan; do not query
    live AWS during planning
 

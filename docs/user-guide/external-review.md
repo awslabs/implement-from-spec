@@ -15,6 +15,11 @@ snapshot, classifies its risk and writes every reviewer's brief. With the settin
 external-review script itself, so no runner subagent starts; enabled, a read-only runner subagent runs
 the script in parallel with the Claude reviewers and returns its output verbatim.
 
+On native Windows the runner runs the script through the Bash tool, so the external review needs Git Bash
+there: a reviewer's PowerShell calls are denied, because the reviewer allowlist is a POSIX-shell analysis. In
+the PowerShell-only configuration the runner's call is denied and the external stage does not run, which
+`external_review_policy` then treats as for any reviewer that cannot run ([windows.md](windows.md)).
+
 ## The review around it: snapshot, isolation, state and fix rounds
 
 Both stages review one review snapshot, and every result binds to it (contract section 9).
@@ -80,7 +85,8 @@ The plugin's settings. Claude Code asks for them when you enable the plugin and 
   `us-east-1`
 - `external_review_model`: a model or inference profile ID. Empty (default): `us.openai.gpt-6-astra` for
   `aws-profile`, `openai.gpt-6-astra` for `api-key`
-- `external_review_command`: for `command`, the reviewer command line
+- `external_review_command`: for `command`, the reviewer command: a JSON array of strings, or on macOS and
+  Linux a shell-style line (see "`command`" below)
 - `external_review_policy`: `optional` (default) or `required`
   - `optional`: when the reviewer cannot run, the skill reports why and continues with the Claude review
   - `required`: the run is reported as "verification incomplete" instead
@@ -152,7 +158,9 @@ endpoint with an Amazon Bedrock API key.
   in a file
 - Use a short-term key. AWS documents them as lasting up to 12 hours, inheriting the permissions of the
   identity that generated them, and recommended for production; long-term keys are for exploration only
-- Needs bash, curl and jq
+- Needs bash, curl and jq on macOS and Linux. On native Windows the review script makes the same request
+  itself, without the wrapper, so bash, curl and jq are not needed there; the key goes only into the
+  request's header, redirects are refused and certificates come from the Windows certificate stores
 - `<plugin-root>/core/scripts/bedrock-gpt --info` prints the model, Region and endpoint without a network
   call. The client is not on the Bash tool's PATH, so nothing calls it without the review script's filters
 
@@ -241,7 +249,11 @@ and "Monitor bedrock-mantle API calls using CloudTrail"
 
 ### `command`
 
-`external_review_command` is split into arguments like a shell line and run without a shell. It reads the
+`external_review_command` is either a JSON array of strings (`["/opt/reviewer/run", "--model", "x"]`) or, on
+macOS and Linux only, a line split into arguments like a shell line; either way it runs without a shell. On
+native Windows only the JSON array is accepted (`["C:\\Tools\\reviewer.exe", "--model", "x"]`), because
+shell-style splitting would read each backslash as an escape, and a `.cmd` or `.bat` reviewer runs through
+`cmd.exe` with only plain arguments. It reads the
 prompt on stdin and prints the answer on stdout. Exit 69 from the command means "not run"; any other
 non-zero exit is a failure. The reviewer's environment has the Bedrock bearer variables removed, as for
 the other modes.
@@ -325,8 +337,9 @@ With the `command` mode, where the prompt goes is whatever your command does wit
 
 The review is saved as `review.md`, beside `review.prompt.md` (the exact prompt), in a new run directory
 under the review home: `$SPEC_REVIEW_HOME` when set, else `~/.local/state/spec-external-review/` (or under
-`$XDG_STATE_HOME`). The script creates the review home and each run directory with mode 0700 and every
-saved file with mode 0600, so only your user can read the code and specification text they hold. An answer without exactly one valid `VERDICT` line and a `FINDINGS` section is saved as
+`$XDG_STATE_HOME`; on native Windows `%LOCALAPPDATA%\spec-external-review\`). The script creates the review
+home and each run directory with mode 0700 and every saved file with mode 0600 (on Windows with an owner-only
+access list), so only your user can read the code and specification text they hold. An answer without exactly one valid `VERDICT` line and a `FINDINGS` section is saved as
 `review.invalid.md` and does not count as a review. The change and prompt digests are recorded, so both
 review stages can be shown to have seen the same change.
 
