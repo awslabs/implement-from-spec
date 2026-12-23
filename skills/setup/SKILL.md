@@ -30,6 +30,13 @@ and `install.py` reject any other value); any other text in the arguments is nev
 command. Otherwise ask once, in plain
 text, which they work with: terraform, cdk, cloudformation, java, python. "all" checks every stack.
 
+Before any of this skill's commands: they all start `python3`, so when `python3` is missing nothing
+here runs and nothing can be fixed from inside the session. That is a prerequisite the user meets in
+their own terminal, outside this session, and step 2 states the recovery for each platform. If the
+very first command below fails to start at all (the shell reports `python3` as not found, with no
+output of its own), stop and go to step 2's missing-interpreter case; an interpreter that started and
+then refused its own version reports exit 69 with a message, which is the other case there.
+
 The external reviewer is optional and off by default. The `--review-auth` value the commands below
 take comes from its current configuration. Read it first:
 
@@ -57,9 +64,13 @@ writes only its result summary, `doctor-last.json` in that directory, for the se
 
     python3 -I "${CLAUDE_PLUGIN_ROOT}/skills/setup/scripts/bootstrap.py" --stack <stack> [--stack <stack> ...] --project "$PWD" --review-auth <aws-profile|api-key|off> --json
 
-- Exit 69 before any JSON means python3 is missing or older than the platform's minimum (3.9; 3.13 on
-  native Windows): show the bootstrap's message
-  (it names the command for this platform) and stop. Nothing else can run until python3 exists
+- Exit 69 before any JSON means the bootstrap ran and refused the interpreter's version (older than the
+  platform's minimum, 3.9; 3.13 on native Windows): show the bootstrap's message (it names the command for
+  this platform) and stop
+- A command that does not start at all — the shell reports `python3` as not found and the bootstrap prints
+  nothing, so there is no exit 69 and no message of its own (the macOS `/usr/bin/python3` placeholder and the
+  Microsoft Store `python3` alias end here too) — means python3 is missing. Say so in your own words, with
+  the recovery below, and stop: nothing in this session can install it
 - On native Windows, every hook and every command of these skills starts `python3`, and the python.org
   full installer provides `python` and `py` but no `python3`. When python3 is missing there, the
   plugin's PreToolUse hook cannot start, so Claude Code blocks every tool call (the error names
@@ -123,7 +134,8 @@ means the `required` gaps only (of a pair such as pipx or uv, the member the doc
 An `optional` tool, or the `alternative` member of a pair, goes into the offered set and into an
 `--only` list only when the user names it. Mention those in one line as available if named; TaskCat (it
 creates real stacks) only when named.
-"none" ends the skill after the report.
+"none" installs nothing: skip step 5 and continue at step 6, as the no-gaps path does, so the report and
+steps 7 to 9 still happen.
 
 ## 5. Install the approved set
 
@@ -168,14 +180,21 @@ options, which the user sets with `/plugin configure implement-from-spec@<market
 rows of `/config`. This skill never writes settings files and never creates, prints or stores credentials
 or Bedrock API keys.
 
+Which line to say follows the `external_review` row step 1 read, not the answer to an offer that is made
+only when that row is `off` with the source `default`:
+
+- The row is already `bedrock-gpt` or `command`: say in one line that the external reviewer is on, which
+  mode it is in, and that every review sends the plan, the rules files, the review focus, the
+  specification files in scope and the filtered diff to it (for `bedrock-gpt`, to GPT-6 Astra on Bedrock in
+  the user's own account, billed there). Never say the review runs on Claude alone
 - The user said yes in step 1: tell them to set `external_review = bedrock-gpt` (with
   `external_review_auth = api-key` when they chose the API key, and the profile and Region when not the
   defaults). For `aws-profile` the account needs `bedrock:InvokeModel` on the model and its inference
   profile; for `api-key` the user exports `IMPLEMENT_FROM_SPEC_BEDROCK_API_KEY` in the shell that starts
   Claude Code. Point to `docs/user-guide/external-review.md` under the plugin root for what is sent and
   withheld
-- Otherwise: say in one line that the external review stays off, the Claude review runs alone, and the
-  reviewer can be enabled later in the same dialog
+- Otherwise, with the row `off` (no yes, or no offer was due): say in one line that the external review
+  stays off, the Claude review runs alone, and the reviewer can be enabled later in the same dialog
 
 ## 8. The session-start notice
 
@@ -183,6 +202,31 @@ When the doctor has never run on this machine, or its last run found a required 
 session gets one line suggesting this skill. It reads the saved result and runs no tool. The user turns
 it off with the plugin option `setup_session_notice` (the same `/plugin configure` dialog or `/config`
 rows as the reviewer settings); this skill never changes it.
+
+## 9. The install scan outside setup
+
+Setup never turns the scan on and never reads its current value: the option is the user's, set with
+`/plugin configure implement-from-spec@<marketplace>` or in the plugin's rows of `/config`, and
+`--show-config` does not carry it. The option decides one prompt: off, the install scan asks nothing; on, it
+asks about a command whose text it recognised as an install outside setup (winget, msiexec, choco, scoop,
+dism, wusa, the `Install-*` and `Add-Appx*` cmdlets, an installer package run directly, a download run as
+code, a download saved to a file that the same command then runs, a PowerShell command whose program is named
+by an expression, and a command too long or too complex to read), naming what was recognised. The scan is a
+lexical guess, so it can ask about work that installs nothing. What the option does not decide: setup's own
+`install.py --apply` asks whatever it is, with the plan of the dry run the user saw, and in a gated project
+the gate's own command rules and PowerShell analysis still restrict and ask — a `.ps1` script or a program
+named by an expression is denied before plan approval and asks after it, scan or no scan.
+
+Ask once, after the report, and never set it silently:
+
+- "Ask before software installs outside setup? The default is off, because the check is a guess and can ask
+  about commands that install nothing. Setup's own install command asks either way." On yes, tell the user to
+  set `install_scan = on` with `/plugin configure implement-from-spec@<marketplace>` or in the plugin's rows
+  of `/config`; this skill writes no settings file
+- On no, or no answer: say in one line that setup changed nothing, so whatever the user has configured stands
+  (the default is off, and an `IMPLEMENT_FROM_SPEC_INSTALL_SCAN` or `EVAL_IMPLEMENT_FROM_SPEC_INSTALL_SCAN`
+  in the environment outranks a saved value), that setup's own install command still asks, and that the option
+  can be set later in the same dialog. Never report the default as the user's setting
 
 ## Rules
 
