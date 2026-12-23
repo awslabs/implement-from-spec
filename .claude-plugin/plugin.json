@@ -1,7 +1,7 @@
 {
   "name": "implement-from-spec",
   "displayName": "Implement from Spec",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Spec-driven, approval-gated implementation skills for Terraform, AWS CDK, CloudFormation, Java and Python: a code-free plan the user approves, implementation in waves, the stack's checks, review, and no deploy without explicit approval",
   "author": {"name": "Denis Demichev", "email": "ddemich@amazon.com"},
   "keywords": ["spec-driven", "terraform", "cdk", "cloudformation", "java", "python", "aws"],
@@ -45,7 +45,7 @@
     "external_review_command": {
       "type": "string",
       "title": "External reviewer command",
-      "description": "For command: the reviewer command line, split into arguments like a shell line and run without a shell. It reads the prompt on stdin and prints the answer"
+      "description": "For command: the reviewer command line as a JSON array of strings, [\"reviewer.exe\", \"--stdin\"], which every host accepts and native Windows requires; on macOS and Linux a shell-style line split into arguments is accepted too. It is run without a shell, reads the prompt on stdin and prints the answer"
     },
     "external_review_policy": {
       "type": "string",
@@ -72,6 +72,16 @@
       "title": "Setup notice at session start",
       "description": "On: a new session gets one line suggesting /implement-from-spec:setup when the dependency check has never run on this machine or last found a required tool missing. It reads the check's saved result and runs no tool. Off: no notice",
       "default": true
+    },
+    "install_scan": {
+      "type": "string",
+      "title": "Install scan outside setup",
+      "description": "Off by default. on: a Bash or PowerShell command that looks like a software install outside setup asks for your approval, with what was recognised named in the prompt: winget, msiexec, choco, scoop, dism, wusa, the Install-* and Add-Appx* cmdlets, an installer package run directly, a download run as code, a download saved to a file that the same command then runs, a PowerShell command whose program is named by an expression, and a command too long or too complex for the check to read. off: this plugin's install scan asks nothing, about any of those commands, as long as the check itself works; should the check hit a bug of its own, its fail-closed fallback still asks about an over-long command and a recognised install, so that a broken check is a prompt you can read rather than silence. It is the only prompt this option turns off: setup's own install command, install.py --apply, asks whatever this option is, with the plan of the dry run you saw, and inside a gated session the gate's own command rules and its PowerShell analysis still restrict and ask about a script or a program named by an expression. The scan is a lexical guess about commands that are not setup's, and a guess can ask about work that installs nothing (a curl -o into a file, followed by ls or grep of that file, did), which teaches approving prompts unread; that is why it is off",
+      "options": [
+        "on",
+        "off"
+      ],
+      "default": "off"
     }
   }
 }

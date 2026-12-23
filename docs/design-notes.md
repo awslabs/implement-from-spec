@@ -212,6 +212,25 @@ taken as off: the stage is reported as not run and nothing is sent. The earlier 
 the reviewer on by default (`bedrock-gpt` with `aws-profile`); it was reversed so that no repository
 content leaves for another provider without the user's choice.
 
+## Install scan default (decided 2026-12-22)
+
+Two different things live in the install-ask hook, and only one of them is consent. Setup's own
+`install.py --apply` asks always, with the plan of the dry run the user saw: that is the gate setup depends on
+(TM-112), and no option touches it. The scan for installs by other means (winget, `msiexec`, choco, scoop,
+`dism`, `wusa`, the `Install-*` and `Add-Appx*` cmdlets, an installer package, a download run as code or saved
+and then run, a PowerShell program named by an expression) is a lexical guess about commands that are not
+setup's, and it is off by default, as the plugin option `install_scan` (`on` turns it on; the same resolution
+order as the other options, with the saved `pluginConfigs` value last before the default).
+
+The reason is the cost of a wrong guess. The scan asked about
+`curl -sS <url> -o ws_main.js && ls -la ws_main.js && grep ... ws_main.js`, where nothing is executed: the
+"download saved to a file and then run" rule only required a later statement to *name* a file with a runnable
+extension, and `.js` in `ls` satisfied it. A question about work the user did not ask about teaches approving
+prompts without reading them, which costs more than the class of command the scan catches — a class the gate
+already restricts inside a gated session. The rule itself was fixed in the same change (an execution of the
+saved file is now required), so the default is not a way around a known bug; it is where the heuristic belongs
+once its result is one signal among several. Setup offers to turn it on and never sets it itself.
+
 ## No CI (decided 2026-10-16)
 
 The repository has no CI/CD pipeline and no GitHub Actions. Every quality and security check runs on

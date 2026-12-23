@@ -24,9 +24,21 @@ Add-AppxProvisionedPackage), Add-WindowsPackage and Add-WindowsCapability, Enabl
 Invoke-Item), a download run as code
 (irm, iwr, Invoke-RestMethod, Invoke-WebRequest, the curl and wget aliases of Windows PowerShell, or a WebClient
 download, together with iex, Invoke-Expression or [scriptblock]::Create), and a download saved to a file
-(iwr -OutFile, curl -o, wget -O, Start-BitsTransfer, WebClient.DownloadFile) followed in the same command by
-something that runs a program or script file. Setup itself installs only through install.py, so such a command is
-never part of a plan the user approved. These are matched in a normalised copy of the command (folded, a backtick
+(iwr -OutFile, curl -o, wget -O, Start-BitsTransfer, WebClient.DownloadFile) that the same command then runs
+(runs_file: the saved file as the command word, with or without the call or dot-source operator, quotes holding a
+space in it or not, given to Start-Process or Invoke-Item, the call operator on a computed name, handed to an
+interpreter where a command word can stand, or fed to one through a pipe (cat x.js | node, type s.ps1 |
+powershell -); naming the file is not running it, so ls -la x.js, grep ... x.js and cat x.exe after a download are
+not matches, and neither is an interpreter's name read as another program's argument, grep python x.txt). The
+file that is run is not compared to the one the download saved, so curl -o a.js && node b.js asks as well: the
+pair is read as a download followed by an execution, which is the shape the rule is about (maintainer's decision,
+Denis Demichev, 2026-12-23: left as it is, since a name the command computes or a renamed file would make the
+comparison miss the case the rule exists for). Setup
+itself installs only through install.py, so such a command is never part of a plan the user approved. This whole
+scan — every pattern except install.py --apply, the too-long and too-complex prompts for a command it could not
+analyse included — is the plugin option install_scan, off by default (scan_enabled), which
+is read only for a command the patterns matched, so an ordinary curl or npm install reads no settings file.
+These are matched in a normalised copy of the command (folded, a backtick
 at the end of a line joined to the next line as PowerShell continues it, a line break inside parentheses or after a
 comma or a pipe read as a space, and the quote and escape characters PowerShell, cmd.exe and Bash drop from a word
 removed: ` ^ ' " and backslash), so `w`inget`, "winget", w^inget and a winget split over continued lines all ask;
@@ -55,8 +67,10 @@ nothing planted there runs in the hook), which calls main() in-process for a she
 asks about (wants_check, in the sibling install_triggers.py, is the cheap test the dispatcher applies to the raw
 payload without loading this file). It imports only the standard library (shlex where it is needed) and
 install_triggers.py, compiled from source by path; when a command runs
-install.py --apply it loads its siblings depslib.py and install.py by path from its own resolved directory
-and adds nothing to sys.path. It still runs on its own the same way, for a check by hand:
+install.py --apply it loads its siblings depslib.py and install.py by path from its own resolved directory,
+and when the scan patterns matched and no environment variable answered it loads core/scripts/spec-external-review.py
+by path for the saved option (about 26 ms, _settings_module); it adds nothing to sys.path. It still runs on its
+own the same way, for a check by hand:
   python3 -I <plugin-root>/core/deps/install-ask-hook.py < payload.json
 
 The prompt names every reason the command asks for. The plan is described only when the command is one Python
@@ -72,12 +86,20 @@ the command, which is matched alongside the one that keeps the line break (varia
 Cost: the Windows patterns are matched once per statement (_head_then_tail) and the comment, word and string
 readers of install_triggers.py stop at a work bound linear in the length (TooComplex, which asks), so no command
 makes a decision slow; a command longer than install_triggers.MAX_COMMAND (64 KiB, above the largest real command
-measured) is asked about as too long to analyse without being read.
+measured) is not read by the patterns at all, and with the scan on is asked about as too long to analyse — with
+it off no question is asked about it, since that prompt is part of the scan (Denis's decision 2026-12-23: a long
+pasted script or heredoc is exactly the question about work the user did not ask about that the default removes).
+Whether it runs install.py --apply is still read from it, so that prompt is unaffected.
 
 Failure policy: a payload that cannot be parsed produces no output (the hook must never block unrelated
 work); a command that mentions install.py and --apply is asked about even when the plan cannot be found or
 the command cannot be tokenised. A crash that escapes main() denies the command in the dispatcher (fail
-closed; it is loaded only for shell commands install_triggers.wants_check selects).
+closed; it is loaded only for shell commands install_triggers.wants_check selects). main()'s own fallback,
+for a bug inside decide(), is the one place where install_scan does not decide: it asks for an over-long
+command and for a recognised Windows install or computed program whatever the option is, because with
+decide() broken the option cannot be resolved as the user set it and a prompt the user can read is the safer
+answer than silence (maintainer's decision, Denis Demichev, 2026-12-23). The scan being off therefore means no
+question from a working check, not a guarantee of none.
 
 Python 3.9 compatible, standard library only.
 """
@@ -136,11 +158,12 @@ def _load_source(name, path):
 def _depslib():
     """depslib.py from this file's own resolved directory. Loaded only for an install.py --apply command (and, on
     Windows, the data directory that command's plan is saved in), so every other command imports nothing beyond
-    the standard library and install_triggers.py."""
+    the standard library, install_triggers.py and, for a command the scan patterns matched, the settings reader
+    (_settings_module)."""
     return _load_source("depslib", Path(__file__).resolve().parent / "depslib.py")
 
 
-# The hook's two small helpers are loaded with _load_source, not depslib.load_sibling: that would compile
+# The hook's small helpers are loaded with _load_source, not depslib.load_sibling: that would compile
 # depslib.py (about 30 ms) in every hook call for a candidate command, where it is needed only for install.py --apply.
 def _triggers():
     """core/deps/install_triggers.py (the cheap pre-test and the dropped characters, shared with the dispatcher),
@@ -198,8 +221,38 @@ SAVED = (
     (re.compile(r"\b(?:curl|wget)(?:\.exe)?\b"), re.compile(r"\s(?:-o|--output|--output-document|-outfile)\b")),
     (re.compile(r"start-bitstransfer|downloadfile"), None),
 )
-RUN_FILE_RE = re.compile(r"\.(?:ps1|exe|cmd|bat|com|vbs|js|wsf|" + PACKAGE_NAMES + r")\b"
-                         r"|\b(?:start-process|saps|invoke-item|ii)\b|&\s*\$")
+# What counts as running the saved file, rather than only naming it: the extensions a program, script or
+# installer package carries, and the four shapes that execute one. The operand is not compared to the download's
+# destination (`curl -o a.js && node b.js` matches): a destination the command computes or a file renamed in
+# between would make that comparison miss the case this rule is about (maintainer decision 2026-12-23).
+# Naming a file is not running it, so
+# `ls -la x.js`, `grep ... x.js` and `cat x.exe` after a download are not matches (maintainer decision
+# 2026-12-22, after `curl -o ws_main.js && ls -la ws_main.js` asked: the rule it replaces required only a
+# later statement to hold a runnable extension anywhere in it).
+RUN_EXTENSIONS = "ps1|psm1|exe|cmd|bat|com|vbs|vbe|js|jse|wsf|wsh|sh|py|pl|rb|" + PACKAGE_NAMES
+# The saved file as the command word, with or without the call or dot-source operator (.\setup.exe, & .\i.ps1):
+# the shape of the "installer package run directly" pattern above, so it cannot cross a space — the word that
+# holds the extension must be the one the statement starts with, not an argument of ls or grep.
+RUN_COMMAND_WORD_RE = re.compile(r"(?:^|[;&|({\n])[^\S\n]*(?:[&.][^\S\n]*)?[^\s;&|({]*\.(?:" + RUN_EXTENSIONS + r")\b")
+# The call operator on a computed name (& $tool), as in the rule this replaces.
+RUN_CALL_RE = re.compile(r"&\s*\$")
+RUN_STARTER_RE = re.compile(r"\b(?:start-process|saps|invoke-item|ii)\b")
+# An interpreter as a word of its own, with a path in front of it or not (node, /usr/bin/python3, msiexec).
+_INTERPRETER_WORD = (r"(?:[^\s;&|({]*[/\\])?"
+                     r"(?:node|deno|bun|pythonw?[\d.]*|py|powershell|pwsh|cmd|wscript|cscript|bash|sh|zsh|"
+                     r"perl|ruby|java|dotnet|msiexec|rundll32|regsvr32)(?:\.exe)?(?=[\s;&|)]|$)")
+# An interpreter given an argument (node ws_main.js, python installer.py, msiexec /i x.msi): the interpreter where
+# a command word can stand, and then a word that is not an option. A pair, matched by _head_then_tail, so the
+# argument must be in the same statement as the interpreter. The head is anchored at a statement start, not at any
+# whitespace: an interpreter's name as another program's argument (grep python catalog.txt) runs nothing, and read
+# as a head it made that command report a saved download as run (round 1, 2026-12-23).
+RUN_INTERPRETER = (re.compile(r"(?:^|[;&|({\n])[^\S\n]*" + _INTERPRETER_WORD),
+                   re.compile(r"\s[^-\s;&|(){}]"))
+# The saved script fed to an interpreter through a pipe (cat x.js | node, type s.ps1 | powershell -): the
+# interpreter reads it from its standard input, so no argument follows it and RUN_INTERPRETER's argument tail
+# cannot see it, including an interpreter that ends the statement. v0.6.0's rule matched these through the
+# runnable extension alone; restored as its own shape (round 1, 2026-12-23).
+RUN_PIPED_INTERPRETER_RE = re.compile(r"\|[^\S\n]*" + _INTERPRETER_WORD)
 STATEMENT_END_RE = re.compile(r"[;&|\n]")
 # The words wants_check looks for in the raw payload, after the same normalisation: a superset of everything above.
 TRIGGER_WORDS = _TRIGGERS.TRIGGER_WORDS
@@ -279,13 +332,50 @@ def separated(command: str) -> str:
     return _TRIGGERS.dropped(joined_lines(folded(command)).replace("\\", " "))
 
 
+# Stands for a space inside a quoted span in the copy runs_file reads (quoted_words): no shell command holds a
+# NUL, and it is not whitespace, so a quoted path keeps the word the patterns look for.
+_QUOTED_SPACE = "\x00"
+
+
+def _quoted_spaces(text: str) -> str:
+    """text with every space and tab inside a quoted span replaced by _QUOTED_SPACE, one character for one, so
+    the copy stays aligned with the one the quotes are only removed from. Quotes do not nest in either shell, so
+    the first ' or " opens a span and the same character closes it; an unclosed one runs to the end."""
+    out, quote = [], ""
+    for ch in text:
+        if quote:
+            if ch == quote:
+                quote = ""
+            elif ch in " \t":
+                ch = _QUOTED_SPACE
+        elif ch in "'\"":
+            quote = ch
+        out.append(ch)
+    return "".join(out)
+
+
+def quoted_words(command: str, separate_paths: bool = False) -> str:
+    """normalised() (separated(), with separate_paths), with the spaces inside a quoted span replaced rather than
+    left as word breaks: a literal path whose quotes hold a space (& ".\\Example App.exe") is one word to the
+    shell, while the command-word patterns cannot cross a space, so the run went unrecognised (round 1,
+    2026-12-23). Character-for-character aligned with that copy, and read only for the saved-download rule: the
+    install patterns keep reading the copies with their real word breaks, where a quoted argument of one of them
+    (choco install "a b") is unchanged."""
+    text = _quoted_spaces(joined_lines(folded(command)))
+    return _TRIGGERS.dropped(text.replace("\\", " ") if separate_paths else text)
+
+
 def windows_installs(command: str) -> List[str]:
     """Everything a command that installs software on Windows was recognised as, in any normalised copy (of each
     variant), in the order of WINDOWS_INSTALLS, each named once; empty for any other command."""
     found: List[str] = []
     for text in variants(command):
-        for copy in (normalised(text), separated(text)):
-            for label in installs_in(copy):
+        # The quoted copy is built only for a command that holds a quote at all: without one it is the same text,
+        # and building it costs another pass over the command (the file's cost rule).
+        quoted = "'" in text or '"' in text
+        for copy, runnable in ((normalised(text), quoted_words(text) if quoted else None),
+                               (separated(text), quoted_words(text, separate_paths=True) if quoted else None)):
+            for label in installs_in(copy, runnable):
                 if label not in found:
                     found.append(label)
     return found
@@ -312,8 +402,21 @@ def _head_then_tail(text: str, head, tail):
         pos = stop
 
 
-def installs_in(text: str) -> List[str]:
-    """Everything normalised text was recognised as, in the order of WINDOWS_INSTALLS, each named once."""
+def runs_file(text: str) -> bool:
+    """Whether normalised text runs a program, script or installer package file: the file as the command word
+    (with or without the call or dot-source operator), the call operator on a computed name, Start-Process or
+    Invoke-Item, an interpreter given an argument, or an interpreter fed from a pipe. A statement that only names
+    such a file does not."""
+    if (RUN_COMMAND_WORD_RE.search(text) or RUN_CALL_RE.search(text) or RUN_STARTER_RE.search(text) or
+            RUN_PIPED_INTERPRETER_RE.search(text)):
+        return True
+    return _head_then_tail(text, *RUN_INTERPRETER) is not None
+
+
+def installs_in(text: str, runnable: Optional[str] = None) -> List[str]:
+    """Everything normalised text was recognised as, in the order of WINDOWS_INSTALLS, each named once. runnable
+    is the same text with the spaces inside its quoted spans replaced (quoted_words), aligned character for
+    character with it and read for the saved-download rule alone; without one, text is read for that too."""
     found = []
     for label, head, tail in WINDOWS_INSTALLS:
         if label not in found and _head_then_tail(text, head, tail):
@@ -322,9 +425,11 @@ def installs_in(text: str) -> List[str]:
         found.append("a download run as code (irm | iex)")
     ends = [m.end() for m in (_head_then_tail(text, head, tail) for head, tail in SAVED) if m is not None]
     if ends:
-        rest = text[min(ends):]
+        rest = (text if runnable is None else runnable)[min(ends):]
         end = STATEMENT_END_RE.search(rest)
-        if end and RUN_FILE_RE.search(rest, end.end()):
+        # From the separator itself, not past it: a single `;` or `&` still introduces the next statement, which
+        # is what the command-word anchor of runs_file looks for.
+        if end and runs_file(rest[end.start():]):
             found.append("a download saved to a file and then run")
     return found
 
@@ -411,7 +516,17 @@ def _shell_words(text: str, escape: str) -> Optional[List[str]]:
 
 def _invocation(words: Optional[List[str]]) -> Optional[List[str]]:
     """The arguments install.py gets when words are one Python call of it with --apply among its options, or
-    None."""
+    None. Words from a shell comment are dropped first: both shells start one at a word boundary, so install.py
+    never gets that word or any after it."""
+    if not words:
+        return None
+    # The lexer keeps "#" as an ordinary word character on purpose, so that a ";" hidden behind it is still read
+    # as the statement separator it is and no plan is named (_shell_words, WP11 security). That copy must not be
+    # read as install.py's arguments as well: a --confirm written in a comment is passed to nothing, and reading
+    # it named a plan the command never applies, or replaced the digest the call does name (round 1, 2026-12-23).
+    comment = next((i for i, word in enumerate(words) if word.startswith("#")), None)
+    if comment is not None:
+        words = words[:comment]
     if not words:
         return None
     scripts = [i for i, word in enumerate(words) if _INSTALL_WORD_RE.fullmatch(folded(word))]
@@ -550,6 +665,68 @@ TOO_COMPLEX = ("this PowerShell command needs more work to analyse than its leng
                "installs only through install.py. Approve only if you know what it runs")
 
 
+# The heuristic install scan (every pattern except install.py --apply) is OFF by default: maintainer decision
+# 2026-12-22, after it asked about `curl -sS <url> -o ws_main.js && ls -la ws_main.js && grep ... ws_main.js`,
+# where nothing is executed and the "download saved to a file and then run" rule matched the .js in `ls`. The
+# rule is fixed above (runs_file), and the scan is the plugin option `install_scan`; a lexical guess about
+# commands that are not setup's belongs behind a choice, because a question about work the user did not ask
+# about teaches approving prompts unread. The install.py --apply prompt is unaffected and always asks: that is
+# the consent gate setup depends on.
+SCAN_OPTION_KEY = "install_scan"
+SCAN_DEFAULT_ON = False
+# The environment tier, as literal names: a variable answering must cost no settings read, so the prefixes of
+# core/scripts/spec-external-review.py are not loaded to build them (a test holds them to those prefixes).
+SCAN_ENV_VARS = ("IMPLEMENT_FROM_SPEC_INSTALL_SCAN", "EVAL_IMPLEMENT_FROM_SPEC_INSTALL_SCAN",
+                 "CLAUDE_PLUGIN_OPTION_INSTALL_SCAN")
+SCAN_OFF_VALUES = ("false", "0", "no", "off")
+SCAN_ON_VALUES = ("true", "1", "yes", "on")
+SETTINGS_SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "spec-external-review.py"
+
+
+def _settings_module():
+    """core/scripts/spec-external-review.py, for its settings readers (no side effects on import): compiled from
+    its source and loaded once per process, under the name core/deps/session-notice.py reuses. Loaded with this
+    file's own _load_source, not depslib.load_sibling, which is the same source-only loader with the same reuse
+    rule but would compile depslib.py (about 30 ms) first, in a hook process that is new per tool call. Reached
+    only when no environment variable answered, for a command the patterns matched."""
+    return _load_source("spec_external_review_settings", SETTINGS_SCRIPT)
+
+
+def _as_bool(value: object) -> Optional[bool]:
+    if isinstance(value, bool):
+        return value
+    text = str(value).strip().lower()
+    if text in SCAN_OFF_VALUES:
+        return False
+    if text in SCAN_ON_VALUES:
+        return True
+    return None
+
+
+def scan_enabled(environ: dict) -> tuple:
+    """(whether the heuristic install scan runs, where the value came from). The resolution order and failure
+    policy of session-notice.py's `enabled`: IMPLEMENT_FROM_SPEC_INSTALL_SCAN, then
+    EVAL_IMPLEMENT_FROM_SPEC_INSTALL_SCAN, then CLAUDE_PLUGIN_OPTION_INSTALL_SCAN (what Claude Code exports to
+    plugin hooks for a saved option), then the saved plugin options (pluginConfigs in the managed or user
+    settings file), then the default, off. An unrecognised value, and any failure to read the option, keep the
+    default: the scan is a heuristic, so a broken settings file must never turn it on behind the user's back
+    nor break the install.py --apply prompt, which is decided before this is read."""
+    for var in SCAN_ENV_VARS:
+        if str(environ.get(var, "")).strip():
+            value = _as_bool(environ[var])
+            return (SCAN_DEFAULT_ON, f"default ({var} is not a boolean)") if value is None else (value, var)
+    try:
+        mod = _settings_module()
+        saved = mod.saved_options(mod.Config())
+    except Exception:  # noqa: BLE001 - an unreadable settings file keeps the default, never breaks a decision
+        saved = None
+    if saved and str(saved[0].get(SCAN_OPTION_KEY, "")).strip():
+        value = _as_bool(saved[0][SCAN_OPTION_KEY])
+        if value is not None:
+            return value, saved[1]
+    return SCAN_DEFAULT_ON, "default"
+
+
 def decide(payload: dict, environ: Optional[dict] = None) -> Optional[dict]:
     """The hook's output for one payload, or None for no output. Every reason the command asks for is named in
     the one prompt: an install.py --apply, each other install recognised, and each computed program."""
@@ -560,26 +737,37 @@ def decide(payload: dict, environ: Optional[dict] = None) -> Optional[dict]:
     command = (payload.get("tool_input") or {}).get("command")
     if not isinstance(command, str):
         return None
-    if len(command) > MAX_COMMAND:
-        return ask(too_long(command))
     reasons = []
     if mentions_apply(command):
         reasons.append(apply_reason(command, tool, environ))
+    if len(command) > MAX_COMMAND:
+        # Too long for the pattern work, so the heuristic patterns are not run at all; saying so is one of them
+        # and part of the option (Denis's decision 2026-12-23). Off, a long pasted script or heredoc gets no
+        # question, as the option promises; the apply prompt above is decided first and asks whatever it is.
+        if scan_enabled(environ)[0]:
+            reasons.append(too_long(command))
+        return ask(". Also: ".join(reasons)) if reasons else None
+    # The patterns run first and the option is read only when one of them would produce a reason: the cheap
+    # pre-test also selects ordinary commands (a curl, an npm install), and those must read no settings file.
     found = windows_installs(command)
-    if found:
-        reasons.append(f"this command installs software ({', '.join(found)}); implement-from-spec setup installs "
-                       "only through install.py, after a dry run you saw, so this is not part of a setup plan. "
-                       "Approve only if you asked for this install")
+    computed: List[str] = []
+    too_complex = False
     if tool == "PowerShell":
         try:
             computed = computed_programs(command)
         except _TRIGGERS.TooComplex:
+            too_complex = True
+    if (found or computed or too_complex) and scan_enabled(environ)[0]:
+        if found:
+            reasons.append(f"this command installs software ({', '.join(found)}); implement-from-spec setup "
+                           "installs only through install.py, after a dry run you saw, so this is not part of a "
+                           "setup plan. Approve only if you asked for this install")
+        if too_complex:
             reasons.append(TOO_COMPLEX)
-        else:
-            if computed:
-                reasons.append(f"this PowerShell command uses {'; and '.join(computed)}, so it cannot be checked "
-                               "for an install; implement-from-spec setup installs only through install.py. "
-                               "Approve only if you know what it runs")
+        elif computed:
+            reasons.append(f"this PowerShell command uses {'; and '.join(computed)}, so it cannot be checked "
+                           "for an install; implement-from-spec setup installs only through install.py. "
+                           "Approve only if you know what it runs")
     return ask(". Also: ".join(reasons)) if reasons else None
 
 

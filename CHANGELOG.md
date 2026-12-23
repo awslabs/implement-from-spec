@@ -3,6 +3,43 @@
 Versions follow semantic versioning: a major version changes the gate's approval grammar or the
 specification input formats, a minor version adds a stack or a check, a patch fixes or updates facts.
 
+## 0.6.1 — 2026-12-22
+
+### Changed
+
+- The check that asks before a software install outside setup is now the plugin option `install_scan`, **off by
+  default**; `install_scan = on` in `/config` (or `/plugin configure implement-from-spec@implement-from-spec`)
+  turns it on. It covers winget, `msiexec`, choco, scoop, `dism`, `wusa`, the `Install-*` and `Add-Appx*`
+  cmdlets, an installer package run directly, a download run as code, a download the same command runs, a
+  PowerShell command whose program is named by an expression, and a command too long or too complex for the
+  check to read, so a long pasted script or here-document is quiet with the option off. The one exception is a
+  bug in the check itself: its fail-closed fallback still asks about an over-long command and a recognised
+  install whatever the option is, so that a broken check is a prompt you can read rather than silence. It is
+  the one prompt the option governs: in a gated project the gate's own command rules and PowerShell analysis
+  still restrict and ask whatever the option is. It is a lexical guess about commands that are not
+  setup's, and a guess that asks about work which installs nothing teaches approving prompts unread, so it is
+  now something you switch on. Setup's own install command, `install.py --apply`, asks whatever the option is,
+  with the plan of the dry run you saw; the setup skill offers to turn the scan on and never sets it itself
+  ([docs/user-guide/windows.md](docs/user-guide/windows.md#installs-outside-setup))
+
+### Fixed
+
+- "A download saved to a file and then run" asked when nothing was run: the rule only required a later statement
+  to *name* a file with a runnable extension, so `curl -sS <url> -o x.js && ls -la x.js && grep ... x.js` asked
+  about an install. It now requires the saved file to be executed — the command word of a later statement, with
+  or without the call or dot-source operator, a path given to `Start-Process` or `Invoke-Item`, or a file handed
+  to an interpreter — so `ls`, `grep` and `cat` of a downloaded file no longer match, while `./setup.sh`,
+  `node x.js`, `& .\x.ps1`, `python installer.py` and `msiexec /i x.msi` after a download still do
+- The narrowed rule gave up three shapes that do run the saved file, now recognised again: a quoted path with a
+  space in it (`& ".\Example App.exe"`), and a downloaded script fed to an interpreter through a pipe
+  (`cat x.js | node`, `type s.ps1 | powershell -`), including an interpreter that ends the statement. An
+  interpreter's name read as another program's argument (`grep python catalog.txt`) no longer counts as running
+  anything
+- The setup permission prompt read `install.py` options out of a shell comment, so
+  `install.py --apply # ... --confirm <digest>` described a plan the shell never applies, and a `--confirm`
+  after a `#` replaced the one the call itself names. Everything from a `#` that starts a word is a comment to
+  both shells and is now read as one; a `;` hidden behind a `#` still makes the prompt name no plan at all
+
 ## 0.6.0 — 2026-12-11
 
 ### Added

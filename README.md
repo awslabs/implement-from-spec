@@ -6,7 +6,7 @@ rules, writes a code-free plan, and waits until you reply `approve`. A hook enfo
 builds the change test-first, runs the stack's own checks, has it reviewed by Claude and, if you enable
 it, by an external model, and reports. It never deploys on its own: every deploy or live change asks you first.
 
-Version 0.6.0.
+Version 0.6.1.
 
 ## Disclaimer
 
@@ -108,7 +108,9 @@ The plugin registers one gate for every session, in `hooks/hooks.json`.
   ([core/contract.md](core/contract.md), sections 2 and 9)
 - **The gate is a guard against mistakes, not a sandbox.** It denies writes outside `ai-planning/` and
   `.claude/` before approval (inside `.claude/`, the settings files and `hooks/` stay denied) and asks
-  before every deploy, install and live change. It does not contain a process. For containment, use
+  before every deploy and live change, and before the package and dependency installs its command rules
+  name; an install by other means is questioned only with the opt-in scan
+  ([Behaviour to know](#behaviour-to-know)). It does not contain a process. For containment, use
   Claude Code's sandbox and permission settings; the sandbox runs on macOS, Linux and WSL2, not on native
   Windows
 - **What the external reviewer receives.** Nothing until you enable it: it is off by default. Enabled, it
@@ -254,8 +256,9 @@ What is different or missing on native Windows:
 - The plugin's state is under `%LOCALAPPDATA%` (`implement-from-spec\`, `spec-external-review\`)
 - In a gated session, path spellings Windows opens as another name (`file::$DATA`, a trailing dot or space, a
   device name, an 8.3 short name) are refused for edits and shell commands; batch files (`.cmd`, `.bat`) are never
-  permitted before approval; and an install by winget, msiexec, choco, scoop, dism, an AppX or MSI package or a
-  downloaded script asks in every session. The guide has the full rules
+  permitted before approval; and with the plugin option `install_scan = on` (off by default) an install by
+  winget, msiexec, choco, scoop, dism, an AppX or MSI package or a downloaded script that the command runs asks
+  in every session. Setup's own install command asks whatever that option is. The guide has the full rules
 - From PowerShell, a program npm installed (`cdk`, `npm`, `npx`) is judged as that program only when its `.ps1`
   launcher on PATH is exactly the text npm generates: then `cdk synth` runs after approval and `cdk deploy` (or
   `cdk.ps1 deploy`) asks, as from Bash. Any other PowerShell script asks after approval, and so does a launcher
@@ -593,6 +596,12 @@ CDK skills fetch `docs.aws.amazon.com` pages directly; the other skills expect t
   module downloads off, and no platform call, so the scan sends nothing about the project. A missing
   Checkov, or one outside `>=3.3.19,<3.5`, leaves the review's security verification incomplete with the
   install command. Details: [docs/user-guide/terraform.md](docs/user-guide/terraform.md#security-checks)
+- **Installs outside setup are not questioned by default.** Setup's own install command, `install.py --apply`,
+  always asks and shows the plan of the dry run you saw. The scan for installs by other means (winget, msiexec,
+  choco, scoop, dism, the `Install-*` and `Add-Appx*` cmdlets, an installer package, a downloaded script the
+  command runs, a PowerShell program named by an expression) is off by default and is the plugin option
+  `install_scan = on` in `/config`: it is a lexical guess, so it can ask about a command that installs nothing.
+  Details: [docs/user-guide/windows.md](docs/user-guide/windows.md#installs-outside-setup)
 - **Hook timing log (opt-in).** With `IFS_HOOK_TIMING_LOG` set to a file name such as `hooks.tsv`, every hook
   appends a tab-separated line per check (UTC start time, check, tool, agent id, duration in milliseconds,
   session id) to that file in `~/.local/state/implement-from-spec/hook-timing/`, on native Windows in

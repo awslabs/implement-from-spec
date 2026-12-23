@@ -564,9 +564,24 @@ Details: [external-review.md](external-review.md).
 
 ## Installs outside setup
 
-Setup installs only through its `install.py`, after a dry run you saw, and its install command always asks. A
-shell command that installs software on Windows by other means asks too, in every session, gated or not, with
-what was recognised in the prompt: `winget install`, `add`, `upgrade`, `import` and `configure`; `msiexec` with a
+Setup installs only through its `install.py`, after a dry run you saw, and its install command always asks,
+whatever you have configured.
+
+The scan for installs by **other** means is off by default and is the plugin option `install_scan`
+(`install_scan = on` in `/config`, or `/plugin configure implement-from-spec@implement-from-spec`). It is a
+lexical guess about commands that are not setup's, so it can ask about a command that installs nothing — a
+`curl -o` into a file followed by `ls` or `grep` of that file did — and a question about work you did not ask
+about teaches approving prompts unread. The option decides one prompt and nothing else: off, this plugin's
+install scan asks nothing; on, it asks you to approve a command whose text it recognised. One exception, in
+either direction only towards asking: if the check itself fails with an error, its fail-closed fallback asks
+about an over-long command and about an install it still recognises, whatever the option is, because a broken
+check should leave you a prompt to read rather than silence. Neither value
+overrides another guard — setup's own `install.py --apply` asks whatever the option is, and in a gated project
+the gate's own command rules and PowerShell analysis still apply, so a construct they treat as opaque (a `.ps1`
+script, a computed program name) is denied before approval and asks after it, scan or no scan. Neither value
+makes anything read a downloaded file's contents. With the scan on, a command that installs software on Windows
+by other means asks, with what was recognised in the prompt: `winget install`, `add`, `upgrade`, `import` and
+`configure`; `msiexec` with a
 switch; `choco install` or `upgrade` and `cinst`; `scoop install` or `update`; the `Install-Package`,
 `Install-Module`, `Install-Script`, `Install-PSResource` and `Install-WindowsFeature` cmdlets; `Add-AppxPackage`,
 `Add-AppPackage`, `Add-AppxProvisionedPackage`, `Add-WindowsPackage`, `Add-WindowsCapability` and
@@ -574,7 +589,16 @@ switch; `choco install` or `upgrade` and `cinst`; `scoop install` or `update`; t
 installer package (`.msi`, `.msix`, `.msixbundle`, `.appx`, `.appxbundle`, `.msp`, `.msu`, `.appinstaller`) run as
 a command or given to `Start-Process` or `Invoke-Item`; a download run as code (`irm ... | iex` and its variants);
 and a download saved to a file (`iwr -OutFile`, `curl -o`, `wget -O`, `Start-BitsTransfer`,
-`WebClient.DownloadFile`) followed in the same command by something that runs a program or script file. A
+`WebClient.DownloadFile`) that the same command then **runs**: the saved file as the command word, with or
+without the call or dot-source operator (`.\setup.exe`, `& .\i.ps1`, quotes around a path with a space in it or
+not), given to `Start-Process` or `Invoke-Item`, handed to an interpreter (`node ws_main.js`,
+`python installer.py`, `msiexec /i x.msi`), or fed to one through a pipe (`cat x.js | node`,
+`type s.ps1 | powershell -`).
+Naming the file is not running it, so `ls -la ws_main.js`, `grep ... ws_main.js` and `cat x.exe` after a
+download are not matches, and neither is an interpreter's name read as another program's argument
+(`grep python catalog.txt`). The file that is run is not compared to the one the download saved, so
+`curl -o a.js && node b.js` asks too: a download and then an execution is the shape the scan asks about, and a
+destination the command computes or a file renamed in between would defeat any comparison. A
 PowerShell command whose call or dot-source operator runs a program named by an expression (`& $tool`,
 `& ('win'+'get')`, `& $_`), with a comment between the operator and the target (`& <# c #> $t`) or a variable
 anywhere later in a quoted or unquoted target word (`& "C:\Tools\$name.exe"`, `. "$dir\setup.ps1"`), asks as
@@ -587,7 +611,10 @@ its bare name (`& C:\Tools\choco.exe install git`).
 
 The match is lexical, on a copy of the command with letter case folded, continued lines joined and the quote and
 escape characters the shells drop removed, so `w`inget`, `"winget"` and `w^inget` all ask. A match where nothing
-is installed only asks once more. It cannot see a program name built by an earlier command or inside a script
+is installed only asks once more. A command the check cannot read — longer than 64 KiB, or needing more work to
+analyse than its length allows — asks as unchecked while the scan is on, and with the scan off gets no question
+either, so a long pasted script or here-document is quiet by default. It cannot see a program name built by an
+earlier command or inside a script
 file, an alias or function defined earlier in the session, an environment variable (`& $env:T`,
 `Start-Process $env:T`, read as path text by design), or an installer that a script or program the command runs
 starts itself. In a gated session the gate's PowerShell analysis treats computed names and scripts as opaque;
